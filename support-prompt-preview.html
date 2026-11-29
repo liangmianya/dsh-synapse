@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synapse · 首次支持提示预览</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    body { min-height: 100vh; background: var(--select-hover); }
+    .preview-toolbar { position: relative; z-index: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 20px 24px; border-bottom: 1px solid var(--select-border); background: var(--select-surface); color: var(--select-text); font-size: 13px; }
+    .preview-toolbar strong { margin-right: auto; font-size: 15px; }
+    .preview-toolbar label { display: flex; align-items: center; gap: 8px; }
+    .preview-toolbar :is(select, button) { min-height: 34px; border: 1px solid var(--select-border); border-radius: 8px; background: var(--select-surface); padding: 6px 10px; color: var(--select-text); font: inherit; }
+    .preview-toolbar :focus-visible { outline: 2px solid var(--select-focus); outline-offset: 2px; }
+    .preview-caption { margin: 22px 24px; color: var(--select-text); font-size: 13px; line-height: 1.8; }
+    .preview-canvas { position: fixed; z-index: 0; inset: 128px 0 0; background: radial-gradient(circle, var(--select-border) 1px, transparent 1px) 0 0 / 20px 20px; opacity: .45; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <header class="preview-toolbar">
+    <strong>Synapse · 首次支持提示预览</strong>
+    <label>主题
+      <select id="preview-theme">
+        <option value="light">浅色</option>
+        <option value="dark">深色</option>
+        <option value="green">浅绿</option>
+        <option value="pink">浅粉</option>
+        <option value="blue">浅蓝</option>
+      </select>
+    </label>
+    <button id="preview-open" type="button">再次预览动效</button>
+  </header>
+  <p class="preview-caption" id="preview-status" role="status">这是外观与按钮预览；此页不保存选择，可以反复查看。实际首次打开与记忆逻辑已接入 app.js。</p>
+  <div class="preview-canvas" aria-hidden="true"></div>
+  <dialog class="settings-dialog support-dialog" id="preview-dialog" aria-labelledby="synapse-support-title" aria-describedby="synapse-support-copy">
+    <button class="support-close" type="button" data-support-action="dismiss" aria-label="关闭支持提示" title="关闭">×</button>
+    <div class="support-body">
+      <svg class="support-mark" viewBox="0 0 120 64" aria-hidden="true">
+        <path class="support-mark-line" pathLength="1" d="M24 32h20c18 0 14-18 32-18h9M44 32c18 0 14 18 32 18h11"/>
+        <circle class="support-mark-dot" cx="18" cy="32" r="6"/>
+        <circle class="support-mark-dot" cx="93" cy="50" r="5"/>
+        <path class="support-mark-star" d="m96 4 3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.2-6.2 3.2 1.2-6.8-5-4.9 6.9-1Z"/>
+      </svg>
+      <h2 id="synapse-support-title">一颗 Star，一份支持</h2>
+      <p class="support-copy" id="synapse-support-copy">如果 Synapse 对你有帮助，<br>欢迎在 GitHub 点一颗 Star。<span class="support-thanks">大家的 Star 对我真的很有帮助😭~谢谢你们的支持！！！</span></p>
+      <div class="support-actions">
+        <a class="support-star" href="https://github.com/liangmianya/dsh-synapse" target="_blank" rel="noopener noreferrer" data-support-action="star" aria-label="去 GitHub 给 Synapse 点 Star（新窗口）">去点 Star</a>
+        <button class="support-skip" type="button" data-support-action="dismiss" autofocus>先体验</button>
+      </div>
+    </div>
+  </dialog>
+  <script>
+    const previewDialog = document.querySelector('#preview-dialog')
+    const previewStatus = document.querySelector('#preview-status')
+    document.querySelector('#preview-open').addEventListener('click', () => previewDialog.showModal())
+    document.querySelector('#preview-theme').addEventListener('change', event => {
+      const theme = event.target.value
+      document.documentElement.dataset.theme = theme
+      if (['green', 'pink', 'blue'].includes(theme)) document.documentElement.dataset.skin = theme
+      else delete document.documentElement.dataset.skin
+    })
+    previewDialog.addEventListener('click', event => {
+      const action = event.target instanceof Element ? event.target.closest('[data-support-action]') : null
+      if (action !== null) { previewDialog.close(); return }
+      if (event.target !== previewDialog) return
+      const bounds = previewDialog.getBoundingClientRect()
+      if (event.clientX < bounds.left || event.clientX > bounds.right
+        || event.clientY < bounds.top || event.clientY > bounds.bottom) previewDialog.close()
+    })
+    previewDialog.addEventListener('close', () => {
+      previewStatus.textContent = '弹窗已关闭。可以切换主题，再点击“再次预览动效”。预览页不保存选择。'
+    })
+    previewDialog.showModal()
+  </script>
+</body>
+</html>

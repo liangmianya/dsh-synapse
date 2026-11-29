@@ -144,6 +144,13 @@ Settings at the bottom of the sidebar provide wheel behavior, zoom speed, send s
 
 ## Recent changes
 
+**0.5.13 · 2026-11-30**
+
+- Added a support prompt on the first map opening, with buttons to visit GitHub or start using Synapse; dismissal is remembered locally.
+- Added a compact layout with subtle entrance, line drawing, and floating star animations, supporting all themes, narrow screens, and reduced motion preferences.
+
+Version and build identity: `0.5.13 · release-0.5.13`. Restart DSH after installing or upgrading.
+
 **0.5.12 · 2026-11-30**
 
 - Fixed oversized sync requests with large session catalogs: upload only changed metadata in serial batches bounded by actual UTF-8 bytes.
@@ -151,8 +158,6 @@ Settings at the bottom of the sidebar provide wheel behavior, zoom speed, send s
 - Give sync and bulk queries a separate request-body limit. Drain ordinary oversized uploads before rejecting them, and explicitly close excessive or stalled uploads.
 - Release owned session references and live subscriptions when the map closes; keep references to running sessions stable while it is open.
 - Refresh the project overview, dynamic badges, and community listings, with regression coverage for synchronization and real HTTP connections.
-
-Version and build identity: `0.5.12 · release-0.5.12`. Restart DSH after installing or upgrading.
 
 **0.5.11 · 2026-11-24**
 

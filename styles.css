@@ -638,5 +638,72 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
 .canvas-controls button:hover, .canvas-action-menu button:hover, .canvas-action-menu button:focus { border-color: transparent; background: var(--select-hover); color: var(--select-text); }
 .canvas-controls button[aria-pressed="true"] { background: var(--canvas-control-tint); color: var(--canvas-control-accent); }
 .canvas-controls button[aria-expanded="true"] { background: var(--select-hover); }
+
+/* First-use support prompt: one optional invitation, outside the map render. */
+.support-dialog {
+  --support-surface: #fff; --support-text: #263142; --support-muted: #7b8493;
+  --support-border: #dce4ef; --support-tint: #eef4ff; --support-accent: #3478f6;
+  --support-button: #17243b; --support-button-hover: #263854; --support-button-text: #fff;
+  width: min(380px, calc(100vw - 32px)); border-color: var(--support-border);
+  border-radius: 18px; background: var(--support-surface); color: var(--support-text);
+  overflow-y: auto; overscroll-behavior: contain; box-shadow: 0 20px 64px rgba(15,23,42,.16);
+}
+.support-dialog::backdrop { background: rgba(15,23,42,.36); }
+.support-dialog[open] { display: block; animation: support-dialog-enter 260ms cubic-bezier(.2,.7,.3,1) both; }
+.support-dialog[open]::backdrop { animation: support-backdrop-enter 240ms ease-out both; }
+.support-body { padding: 32px 28px 28px; text-align: center; }
+.support-dialog .support-close { position: absolute; top: 12px; right: 12px; width: 26px; height: 26px; min-height: 26px; border: 0; border-radius: 50%; background: transparent; padding: 0; color: var(--support-muted); font-size: 19px; }
+.support-dialog .support-close:hover { border: 0; background: var(--support-tint); color: var(--support-text); }
+.support-mark { display: block; width: 112px; height: auto; margin: 0 auto 20px; }
+.support-mark-line { fill: none; stroke: var(--support-border); stroke-width: 2; stroke-linecap: round; }
+.support-mark-dot { fill: var(--support-accent); opacity: .8; }
+.support-mark-star { fill: var(--support-tint); stroke: var(--support-accent); stroke-width: 1.6; stroke-linejoin: round; }
+.support-dialog[open] .support-mark-line { stroke-dasharray: 1; animation: support-line-enter 800ms ease-out 100ms both; }
+.support-dialog[open] .support-mark-star { transform-box: fill-box; transform-origin: center; animation: support-star-float 6s ease-in-out 900ms infinite; }
+.support-dialog h2 { margin: 0; font-size: clamp(20px, 5.2vw, 22px); line-height: 1.45; font-weight: 600; letter-spacing: .2px; text-wrap: balance; }
+.support-copy { margin: 12px 0 26px; color: var(--support-muted); font-size: 13px; line-height: 1.9; text-wrap: balance; }
+.support-thanks { display: block; margin-top: 10px; color: var(--support-text); font-size: 12px; line-height: 1.8; opacity: .8; }
+.support-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.support-star, .support-dialog .support-skip { display: inline-flex; min-width: 0; min-height: 40px; align-items: center; justify-content: center; border: 1px solid var(--support-border); border-radius: 9px; padding: 8px 12px; font: inherit; font-size: 13px; font-weight: 500; text-decoration: none; }
+.support-star, .support-dialog .support-skip { transition: background-color 160ms ease, border-color 160ms ease, transform 160ms ease; }
+.support-star:hover, .support-dialog .support-skip:hover { transform: translateY(-1px); }
+.support-star { border-color: var(--support-button); background: var(--support-button); color: var(--support-button-text); }
+.support-star:hover { border-color: var(--support-button-hover); background: var(--support-button-hover); color: var(--support-button-text); }
+.support-dialog .support-skip { background: var(--support-surface); color: var(--support-text); }
+.support-dialog .support-skip:hover { border-color: var(--support-border); background: var(--support-tint); color: var(--support-text); }
+.support-dialog :focus-visible { outline: 2px solid var(--support-accent); outline-offset: 3px; }
+[data-theme="dark"] .support-dialog {
+  --support-surface: #1b1c1f; --support-text: #e6e8eb; --support-muted: #a7adb5;
+  --support-border: #363e4a; --support-tint: #252f40; --support-accent: #8fb6ff;
+  --support-button: #d9e7ff; --support-button-hover: #edf4ff; --support-button-text: #18243a;
+}
+[data-skin] .support-dialog {
+  --support-surface: var(--skin-surface); --support-text: var(--skin-text); --support-muted: var(--skin-muted);
+  --support-border: var(--skin-border); --support-tint: var(--skin-tint); --support-accent: var(--skin-accent);
+  --support-button: var(--skin-accent); --support-button-hover: var(--skin-accent-hover); --support-button-text: #fff;
+}
+@media (max-width: 400px) { .support-body { padding: 30px 22px 24px; } }
+@keyframes support-dialog-enter {
+  from { opacity: 0; transform: translateY(8px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes support-backdrop-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes support-line-enter {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes support-star-float {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-1.5px) scale(1.04); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .support-dialog[open], .support-dialog[open]::backdrop,
+  .support-dialog[open] .support-mark-line, .support-dialog[open] .support-mark-star { animation: none; }
+  .support-star, .support-dialog .support-skip { transition: none; }
+  .support-star:hover, .support-dialog .support-skip:hover { transform: none; }
+}
 .canvas-controls .canvas-more-button { height: 36px; min-width: 36px; border: 1px solid var(--select-border); border-radius: 9px; background: var(--select-surface); }
 .canvas-controls .canvas-more-button:hover, .canvas-controls .canvas-more-button[aria-expanded="true"] { background: var(--select-hover); }

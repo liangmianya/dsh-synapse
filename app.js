@@ -221,6 +221,8 @@ function pruneWorkspaceCaches() {
 
 function pauseMapBodies() {
   state.mapVisible = false
+  window.clearTimeout(supportPromptTimer)
+  supportPromptTimer = 0
   closeSelectMenu({ restoreFocus: false })
   document.querySelector('.settings-dialog[open]')?.close()
   clearViewCaches()
@@ -1849,6 +1851,92 @@ function openSettings() {
   }).catch(error => {
     if (error.name !== 'AbortError' && info.isConnected) info.textContent = '已加载版本暂不可用，请重启 DSH 后重试'
   })
+}
+
+const SUPPORT_PROMPT_KEY = 'dsh-synapse:support-prompt:v1'
+const SUPPORT_REPOSITORY_URL = 'https://github.com/liangmianya/dsh-synapse'
+let supportPromptHandled = false
+let supportPromptTimer = 0
+
+function hasDismissedSupportPrompt() {
+  if (supportPromptHandled) return true
+  try { return localStorage.getItem(SUPPORT_PROMPT_KEY) === 'dismissed' }
+  catch { return false }
+}
+
+function rememberSupportPrompt() {
+  supportPromptHandled = true
+  // This remembers dismissal, not whether the visitor actually starred.
+  try { localStorage.setItem(SUPPORT_PROMPT_KEY, 'dismissed') }
+  catch { /* Keep the in-memory flag when storage is unavailable. */ }
+}
+
+function queueFirstUseSupportPrompt() {
+  if (supportPromptTimer !== 0 || !state.mapVisible || document.hidden || hasDismissedSupportPrompt()) return
+  // The host first lays out its iframe while the overlay is still invisible.
+  // Wait for that transition, and recheck visibility before opening a modal.
+  supportPromptTimer = window.setTimeout(() => {
+    supportPromptTimer = 0
+    openSupportPrompt()
+  }, 600)
+}
+
+function openSupportPrompt() {
+  if (!state.mapVisible || document.hidden || hasDismissedSupportPrompt()
+    || document.querySelector('dialog[open]') || activeCanvasGesture !== null
+    || state.dragging || isEditableTarget(document.activeElement)) return
+  closeSelectMenu({ restoreFocus: false })
+  closeCanvasMenu({ restoreFocus: false })
+  const previous = document.activeElement
+  const dialog = document.createElement('dialog')
+  dialog.className = 'settings-dialog support-dialog'
+  dialog.setAttribute('aria-labelledby', 'synapse-support-title')
+  dialog.setAttribute('aria-describedby', 'synapse-support-copy')
+  dialog.innerHTML = `<button class="support-close" type="button" data-support-action="dismiss" aria-label="关闭支持提示" title="关闭">×</button>
+    <div class="support-body">
+      <svg class="support-mark" viewBox="0 0 120 64" aria-hidden="true">
+        <path class="support-mark-line" pathLength="1" d="M24 32h20c18 0 14-18 32-18h9M44 32c18 0 14 18 32 18h11"/>
+        <circle class="support-mark-dot" cx="18" cy="32" r="6"/>
+        <circle class="support-mark-dot" cx="93" cy="50" r="5"/>
+        <path class="support-mark-star" d="m96 4 3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.2-6.2 3.2 1.2-6.8-5-4.9 6.9-1Z"/>
+      </svg>
+      <h2 id="synapse-support-title">一颗 Star，一份支持</h2>
+      <p class="support-copy" id="synapse-support-copy">如果 Synapse 对你有帮助，<br>欢迎在 GitHub 点一颗 Star。<span class="support-thanks">大家的 Star 对我真的很有帮助😭~谢谢你们的支持！！！</span></p>
+      <div class="support-actions">
+        <a class="support-star" href="${SUPPORT_REPOSITORY_URL}" target="_blank" rel="noopener noreferrer" data-support-action="star" aria-label="去 GitHub 给 Synapse 点 Star（新窗口）">去点 Star</a>
+        <button class="support-skip" type="button" data-support-action="dismiss" autofocus>先体验</button>
+      </div>
+    </div>`
+  dialog.addEventListener('keydown', event => {
+    // Let the native dialog handle Escape without closing the map underneath.
+    if (event.key === 'Escape') event.stopPropagation()
+  })
+  dialog.addEventListener('click', event => {
+    const action = event.target instanceof Element ? event.target.closest('[data-support-action]') : null
+    // Keep the link's native navigation so browsers can open GitHub directly
+    // from the visitor's click, including Ctrl/Cmd-click.
+    if (action !== null) { rememberSupportPrompt(); dialog.close(); return }
+    if (event.target !== dialog) return
+    const bounds = dialog.getBoundingClientRect()
+    if (event.clientX < bounds.left || event.clientX > bounds.right
+      || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close()
+  })
+  dialog.addEventListener('close', () => {
+    rememberSupportPrompt()
+    dialog.remove()
+    if (!state.mapVisible || document.hidden) return
+    if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
+    else document.querySelector('.canvas-viewport')?.focus({ preventScroll: true })
+  }, { once: true })
+  // Stay outside #app so streamed updates cannot recreate the prompt.
+  document.body.append(dialog)
+  try {
+    dialog.showModal()
+    supportPromptHandled = true
+  } catch {
+    dialog.remove()
+    // A support prompt must never make the map unusable.
+  }
 }
 
 function draftPlacement(cards) {
@@ -3531,10 +3619,10 @@ window.addEventListener('message', event => {
     state.mode = 'canvas'
     render()
     document.querySelector('.canvas-viewport')?.focus({ preventScroll: true })
-    window.requestAnimationFrame(() => post('synapse:map-ready'))
+    window.requestAnimationFrame(() => { post('synapse:map-ready'); queueFirstUseSupportPrompt() })
   }
   if (data.type === 'synapse:map-closed') pauseMapBodies()
-  if (data.type === 'synapse:map-visible') { state.mapVisible = true; render() }
+  if (data.type === 'synapse:map-visible') { state.mapVisible = true; render(); queueFirstUseSupportPrompt() }
   if (data.type === 'synapse:theme') {
     hostTheme = data.dark === true ? 'dark' : 'light'
     applyPreferences()
@@ -3623,11 +3711,11 @@ window.addEventListener('message', event => {
 post('synapse:request-current')
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { clearViewCaches(); state.liveReplies.clear(); hideSelectionFollowup(); releaseRenderedBodies() }
-  else if (state.mapVisible) { post('synapse:request-current'); render() }
+  else if (state.mapVisible) { post('synapse:request-current'); render(); queueFirstUseSupportPrompt() }
 })
 window.addEventListener('pagehide', pauseMapBodies)
 window.addEventListener('pageshow', event => {
-  if (event.persisted && window.parent === window) { state.mapVisible = true; render() }
+  if (event.persisted && window.parent === window) { state.mapVisible = true; render(); queueFirstUseSupportPrompt() }
 })
 let polling = false
 let projectionPollFailures = 0
@@ -3715,6 +3803,6 @@ async function pollProjection() {
     }
   } finally { polling = false }
 }
-void pollProjection()
+void pollProjection().then(queueFirstUseSupportPrompt)
 window.setInterval(() => { void pollProjection() }, 1_000)
 window.addEventListener('resize', () => syncCanvasViewport({ immediate: true }))
