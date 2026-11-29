@@ -1,30 +1,78 @@
 <h1 align="center">dsh-synapse</h1>
 
-<p align="center">DeepSeek Harness 的可视化对话工作台</p>
-
 <p align="center">
-  <a href="https://www.npmjs.com/package/dsh-synapse"><img src="https://img.shields.io/npm/v/dsh-synapse?style=flat-square&logo=npm&label=npm" alt="npm version"></a>
-  <a href="https://github.com/liangmianya/dsh-synapse/actions/workflows/main-tests.yml"><img src="https://github.com/liangmianya/dsh-synapse/actions/workflows/main-tests.yml/badge.svg?branch=main&style=flat-square" alt="Main branch tests"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-10b981?style=flat-square" alt="MIT license"></a>
-  <a href="package.json"><img src="https://img.shields.io/node/v/dsh-synapse?style=flat-square&logo=node.js&label=node" alt="Node.js version"></a>
+  <strong>把 AI 对话，展开成一张思考地图。</strong><br>
+  DeepSeek Harness 的可视化对话工作台 · 会话、追问与分支，一眼看清
 </p>
 
 <p align="center">
+  <a href="https://www.npmjs.com/package/dsh-synapse"><img src="https://img.shields.io/npm/v/dsh-synapse?style=flat-square&logo=npm&logoColor=white&label=npm&color=cb3837" alt="npm 最新发布版本"></a>
+  <a href="https://www.npmjs.com/package/dsh-synapse"><img src="https://img.shields.io/npm/dm/dsh-synapse?style=flat-square&logo=npm&logoColor=white&label=downloads%2Fmonth&color=ea580c" alt="npm 最近一个月下载量"></a>
+  <a href="https://www.npmjs.com/package/dsh-synapse"><img src="https://img.shields.io/npm/dt/dsh-synapse?style=flat-square&label=downloads%20total&color=2563eb" alt="npm 累计下载量"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/liangmianya/dsh-synapse/stargazers"><img src="https://img.shields.io/github/stars/liangmianya/dsh-synapse?style=flat-square&logo=github&logoColor=white&label=stars&color=f59e0b" alt="GitHub Stars"></a>
+  <a href="https://github.com/liangmianya/dsh-synapse/forks"><img src="https://img.shields.io/github/forks/liangmianya/dsh-synapse?style=flat-square&logo=github&logoColor=white&label=forks&color=8b5cf6" alt="GitHub Forks"></a>
+  <a href="https://github.com/liangmianya/dsh-synapse/graphs/contributors"><img src="https://img.shields.io/github/contributors/liangmianya/dsh-synapse?style=flat-square&label=contributors&color=0f766e" alt="GitHub 贡献者数量"></a>
+  <a href="https://github.com/liangmianya/dsh-synapse/commits/main"><img src="https://img.shields.io/github/last-commit/liangmianya/dsh-synapse/main?style=flat-square&label=last%20commit&color=0891b2" alt="main 分支最近更新时间"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/liangmianya/dsh-synapse/actions/workflows/main-tests.yml"><img src="https://github.com/liangmianya/dsh-synapse/actions/workflows/main-tests.yml/badge.svg?branch=main&style=flat-square" alt="main 分支测试状态"></a>
+  <a href="package.json"><img src="https://img.shields.io/node/v/dsh-synapse?style=flat-square&logo=node.js&logoColor=white&label=Node.js" alt="Node.js 最低版本要求"></a>
+  <a href="#快速安装"><img src="https://img.shields.io/badge/DSH-%3E%3D%200.1.7--rc.2-0f766e?style=flat-square" alt="DeepSeek Harness >= 0.1.7-rc.2"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/liangmianya/dsh-synapse?style=flat-square&label=license&color=10b981" alt="MIT 开源许可证"></a>
+</p>
+
+<p align="center">
+  <a href="https://www.dshplugin.store/category/web-ui"><img src="https://img.shields.io/badge/DSH%20Plugins-listed-2563eb?style=flat-square" alt="已收录于 DSH Plugins 的 Web UI 分类"></a>
+  <a href="https://deepseekserver.com/zh/resources/dsh-synapse/"><img src="https://img.shields.io/badge/Awesome%20DeepSeek%20Harness-listed-8b5cf6?style=flat-square&logo=awesomelists&logoColor=white" alt="已收录于 Awesome DeepSeek Harness"></a>
+</p>
+
+<p align="center">
+  <a href="#快速安装">快速安装</a> ·
+  <a href="#功能亮点">功能亮点</a> ·
   <a href="docs/zh-CN/README.md">中文指南</a> ·
   <a href="docs/en/README.md">English guide</a> ·
-  <a href="https://www.npmjs.com/package/dsh-synapse">npm</a> ·
-  <a href="docs/development.md">开发与发布</a>
+  <a href="https://github.com/liangmianya/dsh-synapse/issues">反馈与建议</a>
 </p>
 
-把同一工作区中的会话、追问和分支组织成一张可浏览、可拖拽、可缩放的地图，同时保留 DSH 原生会话作为唯一事实来源。
+一次研究、几条方案、反复追问——对话越深入，越需要看清每一步从哪里来、又走向哪里。
+
+Synapse 把同一工作区中的会话、追问和分支组织成一张可浏览、可拖拽、可缩放的地图。你可以沿着卡片回顾思路，在任意历史回答上开出分支，再回到 DSH 原生对话继续。
 
 ![Synapse 会话地图：链条、分支和右侧详情](docs/images/synapse-map.jpg)
+
+<p align="center"><sub>会话链条、派生分支与整轮详情，在同一张画布上查看。</sub></p>
+
+## 功能亮点
+
+| 能力 | 你可以怎样用 |
+|---|---|
+| 🗺️ 对话地图 | 把连续追问、分支和不同会话放到同一张画布上，顺着连线回顾思路。 |
+| 🎯 聚焦与折叠 | 专注选中会话及其派生分支，收起暂时不看的内容；切换范围时保持镜头、缩放和卡片位置。 |
+| 🌿 原生分支 | 从历史回答尝试另一条路线，卡片按 DSH 原生 fork 关系连接。 |
+| 💬 快捷追问 | 选中回答中的文字直接带入新追问，常用补充词也可以自己编辑。 |
+| 🔄 双向同步 | 在地图或 DSH 原生对话中切换会话，当前上下文保持一致。 |
+| 🧰 折叠工具过程 | 工具调用与结果收进对应回答；卡片保留「工具 N」入口，需要时再查看。 |
+| 📖 整轮详情 | 点卡片在右侧阅读完整回答、工具过程，并继续追问、开分支或打开 DSH。 |
+| ✋ 自由布局 | 拖拽卡片、平移和缩放画布；顶部视图开关也能拖动、记忆位置、双击复位。 |
+| 🗂️ 一致归档 | 地图与 DSH 侧栏共用同一份归档集合。 |
+
+**适合这些时刻**
+
+- **对比方案**：从同一个问题开出不同分支，保留各自的探索路径。
+- **回顾研究**：沿着会话链条找到关键回答，聚焦当前主题、折叠无关内容。
+- **继续追问**：点开一轮回答、带上选中的文字，在原有会话里继续推进。
+
+DSH 原生会话始终是唯一事实来源。Synapse 保存地图布局和短预览，完整正文按需读取；拖动卡片不会改变会话上下文。更多说明见[架构与边界](docs/architecture.md)。
 
 ## 快速安装
 
 需要 DeepSeek Harness `>= 0.1.7-rc.2`（本插件依赖该版本的 Host 会话与 Client 服务接口）和 Node.js `>= 22.19.0`。
 
-> **兼容性提示：** 本版本包含破坏性变更，仅支持 DeepSeek Harness `>= 0.1.7-rc.2`，不再兼容更早版本。
+支持桌面 App 与浏览器两种使用方式；更早版本的 DeepSeek Harness 请先升级。
 
 **先确认插件要装进哪一套 profile**。DSH 按 profile 分套安装插件，桌面 App 和命令行各用一套，互不影响：
 
@@ -66,20 +114,6 @@ location /dsh/ {
 
 `proxy_pass` 的尾斜杠用于剥掉 `/dsh/` 前缀。启动时使用 `dsh web --public-url https://example.com/dsh/`，浏览器也从这个带尾斜杠的地址进入。Synapse 配置中的 `trustedHosts` 需包含对外主机名（例如 `example.com`）。无需额外添加站点根目录的 `/synapse` 跳转规则；更新插件后重启 DSH。
 
-## 它解决什么问题
-
-| 能力 | 说明 |
-|---|---|
-| 对话地图 | 把连续追问、分支和不同会话放到同一张可操作的画布上。 |
-| 聚焦会话 | 只显示选中会话及其派生分支；切换显示范围时保持当前镜头、缩放和卡片位置。 |
-| 保留真实分支 | 按 DSH 原生 fork 关系连接卡片，不制造另一套会话历史。 |
-| 追问更顺手 | 选中回答中的文字可直接带入新的追问；常用补充词可编辑。 |
-| 双向同步 | 在地图或 DSH 原生对话中切换会话，当前上下文保持一致。 |
-| 过程不挡路 | 工具调用与结果按 `callId` 折叠进对应回答，只显示「工具 N」。 |
-| 可移动入口 | 顶部「对话 / 会话地图」开关可拖动、记忆位置、双击复位。 |
-| 详情侧栏 | 点卡片在右侧展开整轮详情：完整回答、工具过程、追问 / 分支 / 打开 DSH。 |
-| 归档一致 | 归档在地图与 DSH 侧栏之间共用同一份集合，不会各记一套。 |
-
 ## 聚焦会话与折叠
 
 地图默认显示**全工作区**。在左侧选中会话后，点击右上角**聚焦会话**，只显示该会话的全部轮次及其派生分支。侧栏仍保留所有会话；在聚焦模式中点击侧栏另一会话，会切换聚焦对象。点击地图中的分支卡片会同步 DSH 当前会话并打开详情，保留当前聚焦范围。
@@ -109,6 +143,9 @@ location /dsh/ {
 地图快捷键仅在画布或画布工具栏获得焦点、没有输入框或弹窗占用时生效。发送方式可在设置中切换为 Enter 发送、Shift + Enter 换行；组合输入期间不会触发发送。Esc 保留未发送文字，离开地图请点击顶部「对话」开关。失焦、隐藏和取消手势会清理监听与捕获。Esc 或窗口隐藏会恢复卡片原位；快速拖拽结束时的 pointercancel / 窗口失焦按当前位置落定，避免回弹。
 
 ## 最近更新
+
+<details>
+<summary><strong>查看 0.5.11 及历史版本更新</strong></summary>
 
 **0.5.11 · 2026-11-24**
 
@@ -203,6 +240,8 @@ Node.js `>= 22.19.0`、DeepSeek Harness `>= 0.1.7-rc.2` 的要求不变。安装
 
 历史版本见[提交记录](https://github.com/liangmianya/dsh-synapse/commits/main)。
 
+</details>
+
 ## 从原生对话进入
 
 在 DSH 原生对话中，通过顶部的 **会话地图** 进入 Synapse；返回 **对话** 后，仍是同一个 DSH 会话。
@@ -238,6 +277,14 @@ corepack pnpm test
 测试保存在源码的 `test/` 目录中，供开发和 GitHub CI 验证；该目录不包含在 npm 插件发布包中，日常运行插件不会执行测试。测试关注实际行为和资源边界，避免固定内部实现方式而限制后续优化。
 
 完整的贡献、CI/CD 和发布流程见[开发与发布指南](docs/development.md)。
+
+## 支持与贡献
+
+如果 Synapse 帮你理清了思路，欢迎给项目一个 [Star](https://github.com/liangmianya/dsh-synapse/stargazers)，也欢迎把它分享给需要回顾对话、探索分支的朋友。
+
+- **反馈问题或提出建议**：[提交 Issue](https://github.com/liangmianya/dsh-synapse/issues)，附上插件与 DSH 版本、使用方式、复现步骤和相关截图。
+- **参与改进**：欢迎提交文档、交互或功能改进，流程见[开发与发布指南](docs/development.md)。
+- **社区收录**：[DSH Plugins · Web UI](https://www.dshplugin.store/category/web-ui) · [Awesome DeepSeek Harness](https://deepseekserver.com/zh/resources/dsh-synapse/)。
 
 ## 许可证
 
