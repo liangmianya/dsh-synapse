@@ -332,6 +332,7 @@ window.__ModuleLoader__.load({
         send('synapse:host-sidebar', { collapsed })
       }
       const hostSidebarObserver = new MutationObserver(() => {
+        if (overlay.hidden) return
         syncHostSidebar()
         syncHostChrome()
         ensureDragHole()
@@ -358,6 +359,7 @@ window.__ModuleLoader__.load({
         send('synapse:host-chrome', { hostToggleVisible: computeHostToggleVisible() })
       }
       const fullscreenObserver = new MutationObserver(() => {
+        if (overlay.hidden) return
         syncHostChrome()
         ensureDragHole()
         positionDragHole()
@@ -367,6 +369,7 @@ window.__ModuleLoader__.load({
         attributeFilter: ['data-fullscreen'],
       })
       const onWindowResize = () => {
+        if (overlay.hidden) return
         ensureDragHole()
         positionDragHole()
         syncHostChrome()
@@ -377,12 +380,27 @@ window.__ModuleLoader__.load({
         mapOpening = false
         overlay.classList.remove('is-opening')
         overlay.hidden = true
+        clearLiveSessions()
         setView('dialog')
         send('synapse:map-closed')
       }
       const send = (type, payload) => { frame.contentWindow?.postMessage({ source: 'dsh-synapse', type, ...payload }, location.origin) }
-      let syncQueued = false
-      let knownSessionIds = new Set()
+      const SYNC_BATCH_BYTES = 24 * 1024
+      const SYNC_DELAY_MS = 300
+      const SYNC_TIMEOUT_MS = 15_000
+      const encoder = new TextEncoder()
+      // Only acknowledged metadata counts as synced. A failed response may
+      // still have committed on the server, so touched ids must be reconciled
+      // even if their metadata reverted or they disappeared while in flight.
+      const acknowledgedSessions = new Map()
+      const uncertainSessions = new Set()
+      let syncTimer = 0
+      let syncController = null
+      let syncInFlight = false
+      let syncPending = false
+      let syncRetryDelay = 1_000
+      let blockedSnapshot = null
+      let disposed = false
       // One live record per catalogued Session. The pre-0.1.7 Client minted a
       // Session scope on demand for any listed id, so live state was readable
       // for every card; 0.1.7 mints none, so a Chat view is readable only while
@@ -405,14 +423,21 @@ window.__ModuleLoader__.load({
       const detachLiveSession = record => {
         for (const unsubscribe of record.unsubscribers) unsubscribe()
       }
+      const clearLiveSessions = () => {
+        for (const record of liveSessions.values()) detachLiveSession(record)
+        liveSessions.clear()
+        for (const reference of ownReferences.values()) reference.release()
+        ownReferences.clear()
+      }
 
       // A running Session is the only kind that produces live text, so it is the
       // only kind worth opening a reference — and its history read — for.
       const syncObservedSessions = () => {
         const rows = ctx.sessions.list.getSnapshot()
+        const ids = new Set(rows.ids)
         for (const id of rows.ids) {
           const held = ownReferences.has(id)
-          const wanted = rows.byId[id]?.running === true && ctx.sessions.binding(id) === undefined
+          const wanted = !overlay.hidden && rows.byId[id]?.running === true && (held || ctx.sessions.binding(id) === undefined)
           if (wanted && !held) {
             try {
               const reference = ctx.sessions.retain(id, { source: SESSION_SOURCE })
@@ -425,15 +450,17 @@ window.__ModuleLoader__.load({
           }
         }
         for (const [id, reference] of ownReferences) {
-          if (rows.ids.includes(id)) continue
+          if (ids.has(id)) continue
           reference.release()
           ownReferences.delete(id)
         }
       }
 
       const syncLiveSessions = () => {
+        if (overlay.hidden || disposed) return
         syncObservedSessions()
         const ids = ctx.sessions.list.getSnapshot().ids
+        const present = new Set(ids)
         for (const id of ids) {
           const binding = ctx.sessions.binding(id)
           let record = liveSessions.get(id)
@@ -460,7 +487,7 @@ window.__ModuleLoader__.load({
           }
         }
         for (const [id, record] of liveSessions) {
-          if (ids.includes(id)) continue
+          if (present.has(id)) continue
           detachLiveSession(record)
           liveSessions.delete(id)
         }
@@ -468,17 +495,124 @@ window.__ModuleLoader__.load({
       // Always runs after `syncLiveSessions`, so a newly attached Session gets
       // its first report here rather than publishing twice on the same sync.
       const publishLiveSessions = () => { for (const id of liveSessions.keys()) publishLiveSession(id) }
+      const sameSnapshot = (a, b) => a !== null && a.size === b.size && [...b].every(([id, value]) => a.get(id) === value)
+      const syncBatches = snapshot => {
+        const batches = []
+        let sessions = []
+        let removedSessionIds = []
+        const envelopeBytes = encoder.encode('{"sessions":[],"removedSessionIds":[]}').length
+        let bytes = envelopeBytes
+        const flush = () => {
+          if (sessions.length + removedSessionIds.length === 0) return
+          batches.push({ sessions, removedSessionIds, body: `{"sessions":[${sessions.map(entry => entry[1]).join(',')}],"removedSessionIds":[${removedSessionIds.map(id => JSON.stringify(id)).join(',')}]}` })
+          sessions = []
+          removedSessionIds = []
+          bytes = envelopeBytes
+        }
+        const append = (value, removal) => {
+          const encoded = removal ? JSON.stringify(value) : value[1]
+          const size = encoder.encode(encoded).length
+          if (envelopeBytes + size > SYNC_BATCH_BYTES) throw new Error('单条会话信息过大')
+          const list = removal ? removedSessionIds : sessions
+          const comma = list.length === 0 ? 0 : 1
+          if (bytes + comma + size > SYNC_BATCH_BYTES) flush()
+          const target = removal ? removedSessionIds : sessions
+          bytes += size + (target.length === 0 ? 0 : 1)
+          target.push(value)
+        }
+        for (const [id, metadata] of snapshot) {
+          if (acknowledgedSessions.get(id) !== metadata || uncertainSessions.has(id)) append([id, metadata], false)
+        }
+        for (const id of new Set([...acknowledgedSessions.keys(), ...uncertainSessions])) {
+          if (!snapshot.has(id)) append(id, true)
+        }
+        flush()
+        return batches
+      }
+      const scheduleSync = delay => {
+        if (disposed || syncTimer || syncInFlight) return
+        syncTimer = window.setTimeout(() => {
+          syncTimer = 0
+          void flushSessions()
+        }, delay)
+      }
+      const flushSessions = async () => {
+        if (disposed || syncInFlight) return
+        syncPending = false
+        const snapshot = new Map(sessionSnapshot(ctx).map(session => [session.id, JSON.stringify(session)]))
+        if (sameSnapshot(blockedSnapshot, snapshot)) return
+        blockedSnapshot = null
+        syncInFlight = true
+        let retry = false
+        let failure = null
+        try {
+          for (const batch of syncBatches(snapshot)) {
+            if (disposed) return
+            for (const [id] of batch.sessions) uncertainSessions.add(id)
+            for (const id of batch.removedSessionIds) uncertainSessions.add(id)
+            const controller = new AbortController()
+            syncController = controller
+            const timeout = window.setTimeout(() => controller.abort(), SYNC_TIMEOUT_MS)
+            try {
+              const response = await fetch('synapse/api/sessions/sync', {
+                method: 'POST', headers: { 'content-type': 'application/json' },
+                body: batch.body, signal: controller.signal,
+              })
+              // Consume success AND error bodies before reusing the connection.
+              await response.text()
+              if (!response.ok) {
+                const error = new Error(`会话同步失败（HTTP ${response.status}）`)
+                error.retryable = response.status === 408 || response.status === 429 || response.status >= 500
+                throw error
+              }
+              if (disposed || controller.signal.aborted) throw new Error('会话同步已中断')
+              for (const [id, metadata] of batch.sessions) {
+                acknowledgedSessions.set(id, metadata)
+                uncertainSessions.delete(id)
+              }
+              for (const id of batch.removedSessionIds) {
+                acknowledgedSessions.delete(id)
+                uncertainSessions.delete(id)
+              }
+            } finally {
+              window.clearTimeout(timeout)
+              controller.abort()
+              syncController = null
+            }
+          }
+          syncRetryDelay = 1_000
+        } catch (error) {
+          if (disposed) return
+          failure = error
+          // Oversized local metadata and stable 4xx failures need a changed
+          // catalog or an explicit reopen, rather than an endless request loop.
+          retry = error.retryable !== false && error.message !== '单条会话信息过大'
+          if (!retry) blockedSnapshot = snapshot
+        } finally {
+          syncInFlight = false
+          if (!disposed) {
+            if (failure !== null) {
+              console.warn('Synapse:', failure.message)
+              send('synapse:bridge-error', { message: failure.message })
+            }
+            if (retry) {
+              scheduleSync(syncRetryDelay)
+              syncRetryDelay = Math.min(syncRetryDelay * 2, 30_000)
+            } else if (syncPending) scheduleSync(SYNC_DELAY_MS)
+          }
+        }
+      }
       const syncSessions = () => {
-        if (syncQueued) return
-        syncQueued = true
-        queueMicrotask(() => {
-          syncQueued = false
-          const sessions = sessionSnapshot(ctx)
-          const sessionIds = new Set(sessions.map(session => session.id))
-          const removedSessionIds = [...knownSessionIds].filter(id => !sessionIds.has(id))
-          knownSessionIds = sessionIds
-          void fetch('synapse/api/sessions/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessions, removedSessionIds }) }).catch(() => {})
-        })
+        if (disposed) return
+        syncPending = true
+        scheduleSync(SYNC_DELAY_MS)
+      }
+      const resumeSync = () => {
+        blockedSnapshot = null
+        syncRetryDelay = 1_000
+        window.clearTimeout(syncTimer)
+        syncTimer = 0
+        syncSessions()
       }
       const syncTheme = () => {
         const dark = document.body?.hasAttribute?.('data-ds-dark-theme') === true
@@ -488,8 +622,8 @@ window.__ModuleLoader__.load({
         syncSessions()
         syncLiveSessions()
         publishLiveSessions()
-        syncTheme()
         if (!overlay.hidden) {
+          syncTheme()
           send('synapse:workspaces', { workspaces: workspaceSnapshot(ctx), archivedSessionIds: archivedSessionIds(ctx) })
           send('synapse:current-session', { session: currentSession(ctx) })
         }
@@ -501,7 +635,9 @@ window.__ModuleLoader__.load({
         mapOpening = false
         overlay.hidden = false
         overlay.classList.remove('is-opening')
+        resumeSync()
         syncCurrentSession()
+        syncHostSidebar(true)
         syncHostChrome()
       }
       const open = () => {
@@ -512,6 +648,8 @@ window.__ModuleLoader__.load({
         // real scroll offset. display:none would clamp scrollTop back to zero.
         overlay.hidden = false
         overlay.classList.add('is-opening')
+        resumeSync()
+        syncHostSidebar(true)
         syncHostChrome()
         window.requestAnimationFrame(() => {
           send('synapse:map-opened')
@@ -565,14 +703,18 @@ window.__ModuleLoader__.load({
               // The chat target appears only once the conversation view attaches.
               // A non-running Session can still have an empty record at this
               // point; refresh it instead of dereferencing record.chat blindly.
-              let record = liveSessions.get(event.data.sessionId)
-              if (record === undefined || record.chat === undefined) syncLiveSessions()
-              record = liveSessions.get(event.data.sessionId)
-              if (record === undefined || record.chat === undefined) {
+              if (disposed) return
+              // The map is now closed: borrow the conversation's own binding
+              // for this jump without reattaching background subscriptions.
+              const binding = ctx.sessions.binding(event.data.sessionId)
+              let chat
+              if (binding !== undefined) {
+                try { chat = ctx.uiConversation.binding(event.data.sessionId).target('chat') } catch { /* retry after the view attaches */ }
+              }
+              if (chat === undefined) {
                 if (attempt < 5) window.setTimeout(() => tryScroll(attempt + 1), 500)
                 return
               }
-              const chat = record.chat
               let key = undefined
               for (const node of chat.getSnapshot()?.nodes.values() ?? []) {
                 if (node.anchorSeq === seq) { key = node.key; break }
@@ -586,10 +728,10 @@ window.__ModuleLoader__.load({
               // loader lives on the Session binding, not on the live record.
               // paging history back through the seq, then the retry reads the
               // rebuilt node set.
-              const loadThrough = record.binding?.session?.loadThrough
+              const loadThrough = binding?.session?.loadThrough
               if (!loadRequested && typeof loadThrough === 'function') {
                 loadRequested = true
-                try { void loadThrough.call(record.binding.session, seq).catch(() => {}) } catch { /* keep retrying the anchor */ }
+                try { void loadThrough.call(binding.session, seq).catch(() => {}) } catch { /* keep retrying the anchor */ }
               }
               if (attempt < 5) window.setTimeout(() => tryScroll(attempt + 1), 500)
             }
@@ -677,6 +819,10 @@ window.__ModuleLoader__.load({
       window.addEventListener('message', onMessage)
       window.addEventListener('keydown', onKeyDown)
       ctx.effect(() => () => {
+        disposed = true
+        window.clearTimeout(syncTimer)
+        window.clearTimeout(mapOpenFallback)
+        syncController?.abort()
         dialogButton.removeEventListener('click', close)
         mapButton.removeEventListener('click', open)
         frame.removeEventListener('load', onFrameLoad)
@@ -686,10 +832,9 @@ window.__ModuleLoader__.load({
         themeObserver?.disconnect()
         unsubscribeSessions()
         unsubscribeWorkspaces()
-        for (const record of liveSessions.values()) detachLiveSession(record)
-        liveSessions.clear()
-        for (const reference of ownReferences.values()) reference.release()
-        ownReferences.clear()
+        clearLiveSessions()
+        acknowledgedSessions.clear()
+        uncertainSessions.clear()
         window.clearTimeout(convergeSwitchLater)
         hostSidebarObserver.disconnect()
         fullscreenObserver.disconnect()

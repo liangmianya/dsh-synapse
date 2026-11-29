@@ -136,7 +136,7 @@ async function loadBridge(options = {}) {
   // deep equality rejects; every recorded value crosses back through
   // `structuredClone` so assertions compare this realm's objects.
   const record = (list, value) => { list.push(structuredClone(value)) }
-  const calls = { retain: [], released: [], prompts: [], opened: [], created: [], forked: [], archived: [], fetches: [], subscriptions: 0 }
+  const calls = { retain: [], released: [], prompts: [], opened: [], created: [], forked: [], archived: [], fetches: [], subscriptions: 0, consumed: 0, scans: 0 }
   const posted = []
   const listListeners = new Set()
   const workspaceListeners = new Set()
@@ -277,8 +277,9 @@ async function loadBridge(options = {}) {
   }
 
   class HTMLElement {}
+  const observers = []
   class MutationObserver {
-    constructor(callback) { this.callback = callback }
+    constructor(callback) { this.callback = callback; observers.push(this) }
     observe() {}
     disconnect() {}
   }
@@ -296,6 +297,7 @@ async function loadBridge(options = {}) {
     // The bridge clears leftovers from a previous instance with a
     // comma-separated selector list, so the double supports that shape.
     querySelectorAll: selector => {
+      calls.scans += 1
       const selectors = selector.split(',').map(part => part.trim()).filter(part => part !== '')
       return [...descendants(documentStub.body), ...descendants(documentStub.head)]
         .filter(child => selectors.some(item => matches(child, item)))
@@ -308,16 +310,36 @@ async function loadBridge(options = {}) {
   stalePill.classList.add('dsh-synapse-switch')
   if (options.stalePill === true) documentStub.body.append(stalePill)
 
+  let clock = 0
+  let nextTimer = 0
+  const timers = new Map()
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  const advance = async milliseconds => {
+    const target = clock + milliseconds
+    await settle()
+    for (;;) {
+      const next = [...timers].filter(([, timer]) => timer.at <= target).sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0]
+      if (next === undefined) break
+      clock = next[1].at
+      timers.delete(next[0])
+      next[1].callback()
+      await settle()
+    }
+    clock = target
+    await settle()
+  }
   const windowStub = {
     location: { origin: ORIGIN },
     addEventListener: (type, listener) => { windowListeners.set(type, listener) },
     removeEventListener: type => { windowListeners.delete(type) },
-    // The bridge's only timers are the overlay-open fallback and the anchor
-    // retry, so running them inline keeps the test deterministic.
     innerWidth: 1024,
     innerHeight: 768,
-    setTimeout: callback => { callback(); return 1 },
-    clearTimeout: () => {},
+    setTimeout: (callback, delay = 0) => {
+      const id = ++nextTimer
+      timers.set(id, { callback, at: clock + delay })
+      return id
+    },
+    clearTimeout: id => { timers.delete(id) },
     requestAnimationFrame: callback => { callback(); return 1 },
   }
 
@@ -327,7 +349,14 @@ async function loadBridge(options = {}) {
     document: documentStub,
     location: { origin: ORIGIN },
     queueMicrotask,
-    fetch: async (url, init) => { record(calls.fetches, { url, body: JSON.parse(init.body) }); return { ok: true } },
+    fetch: async (url, init) => {
+      record(calls.fetches, { url, body: JSON.parse(init.body), bytes: Buffer.byteLength(init.body) })
+      return options.fetch === undefined
+        ? { ok: true, status: 200, text: async () => { calls.consumed++; return '{}' } }
+        : options.fetch(url, init)
+    },
+    TextEncoder,
+    AbortController,
     CSS: { escape: value => value },
     HTMLElement,
     MutationObserver,
@@ -355,6 +384,13 @@ async function loadBridge(options = {}) {
     posted,
     chatActivated,
     dispose: () => dispose(),
+    advance,
+    settle,
+    setSession: row => { rows.set(row.id, row) },
+    deleteSession: id => { rows.delete(id) },
+    workspaceChanged: () => { for (const listener of [...workspaceListeners]) listener() },
+    mutations: () => { for (const observer of [...observers]) observer.callback() },
+    activeSubscriptions: () => listListeners.size + workspaceListeners.size + chatListeners.size + sessionListeners.size,
     // Replace a same-id generation without dropping its retention.
     retire: id => { bindings.delete(id) },
     // Flip the Host-reported running bit the list row carries.
@@ -421,7 +457,7 @@ test('syncs every catalogued session to the canvas endpoint', async () => {
   })
 
   bridge.message({ type: 'synapse:map-ready' })
-  await new Promise(resolve => setTimeout(resolve, 0))
+  await bridge.advance(300)
 
   assert.equal(new URL(bridge.calls.fetches[0].url, `${ORIGIN}/`).href, `${ORIGIN}/synapse/api/sessions/sync`)
   assert.deepEqual(bridge.calls.fetches[0].body.sessions, [
@@ -480,6 +516,7 @@ test('pages history and scrolls when the requested turn is outside the loaded wi
   bridge.message({ type: 'synapse:map-ready' })
 
   bridge.message({ type: 'synapse:open-session', sessionId: 'session-target', seq: 9 })
+  await bridge.advance(800)
 
   assert.equal(bridge.anchorScrolled(), true)
 })
@@ -501,6 +538,7 @@ test('scrolls the opened conversation to the requested turn anchor', async () =>
   bridge.message({ type: 'synapse:map-ready' })
 
   bridge.message({ type: 'synapse:open-session', sessionId: 'session-target', seq: 7 })
+  await bridge.advance(300)
 
   assert.equal(bridge.anchorScrolled(), true)
 })
@@ -695,4 +733,250 @@ test('clears a pill a previous instance left on the page', async () => {
   assert.equal(bridge.stalePill().removed, true)
   assert.equal(bridge.shell().className, 'dsh-synapse-host')
   assert.ok(bridge.switchElement() !== null, 'the fresh pill is still mounted')
+})
+
+const response = (status = 200, text = async () => '{}') => ({ status, ok: status >= 200 && status < 300, text })
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no })
+  return { promise, resolve, reject }
+}
+const manySessions = () => Array.from({ length: 650 }, (_, index) => sessionRow(`session-${index}`, {
+  displayTitle: `${index}：中文会话标题😀`.repeat(20), cwd: `C:\\项目\\${'目录'.repeat(60)}`,
+}))
+
+test('syncs 650 Chinese sessions in UTF-8 bounded batches and ignores streaming-only changes', async () => {
+  const bridge = await loadBridge({ sessions: manySessions() })
+  bridge.message({ type: 'synapse:map-ready' })
+  await bridge.advance(300)
+  assert.ok(bridge.calls.fetches.length > 1)
+  assert.ok(bridge.calls.fetches.every(call => call.bytes <= 24 * 1024))
+  assert.equal(new Set(bridge.calls.fetches.flatMap(call => call.body.sessions.map(row => row.id))).size, 650)
+  assert.equal(bridge.calls.consumed, bridge.calls.fetches.length)
+  const before = bridge.calls.fetches.length
+  for (let i = 0; i < 20; i++) {
+    bridge.setRunning('session-0', i % 2 === 0)
+    bridge.listChanged()
+    bridge.workspaceChanged()
+    await bridge.advance(50)
+  }
+  assert.equal(bridge.calls.fetches.length, before)
+  bridge.setSession(sessionRow('session-0', { displayTitle: '改名', cwd: 'C:\\项目' }))
+  bridge.listChanged()
+  await bridge.advance(300)
+  assert.deepEqual(bridge.calls.fetches.at(-1).body.sessions.map(row => row.id), ['session-0'])
+})
+
+test('bounds removal-only batches as well as session batches', async () => {
+  const rows = Array.from({ length: 650 }, (_, i) => sessionRow(`${i}-${'会话'.repeat(40)}`, { cwd: 'C:\\work' }))
+  const bridge = await loadBridge({ sessions: rows })
+  bridge.message({ type: 'synapse:map-ready' })
+  await bridge.advance(300)
+  const before = bridge.calls.fetches.length
+  for (const row of rows) bridge.deleteSession(row.id)
+  bridge.listChanged()
+  await bridge.advance(300)
+  const removals = bridge.calls.fetches.slice(before)
+  assert.ok(removals.length > 1)
+  assert.ok(removals.every(call => call.bytes <= 24 * 1024 && call.body.sessions.length === 0))
+  assert.equal(removals.flatMap(call => call.body.removedSessionIds).length, 650)
+})
+
+test('coalesces changes across event-loop turns without starving sync', async () => {
+  const bridge = await loadBridge({ sessions: [sessionRow('a', { cwd: '/work' })] })
+  for (let i = 0; i < 6; i++) {
+    bridge.setSession(sessionRow('a', { cwd: '/work', displayTitle: `标题${i}` }))
+    bridge.listChanged()
+    await bridge.advance(50)
+  }
+  assert.equal(bridge.calls.fetches.length, 1)
+  assert.equal(bridge.calls.fetches[0].body.sessions[0].title, '标题5')
+})
+
+test('serializes uploads through response-body completion and catches changes in flight', async () => {
+  const body = deferred()
+  const bridge = await loadBridge({
+    sessions: [sessionRow('a', { cwd: '/work' })],
+    fetch: async () => response(200, () => body.promise),
+  })
+  bridge.listChanged()
+  await bridge.advance(300)
+  bridge.setSession(sessionRow('a', { cwd: '/work', displayTitle: '新标题' }))
+  for (let i = 0; i < 10; i++) { bridge.listChanged(); await bridge.advance(100) }
+  assert.equal(bridge.calls.fetches.length, 1)
+  body.resolve('{}')
+  await bridge.settle()
+  await bridge.advance(300)
+  assert.equal(bridge.calls.fetches.length, 2)
+  assert.equal(bridge.calls.fetches[1].body.sessions[0].title, '新标题')
+})
+
+test('retries transient errors with backoff that store emissions cannot reset', async () => {
+  let consumed = 0
+  const bridge = await loadBridge({
+    sessions: [sessionRow('a', { cwd: '/work' })],
+    fetch: async () => response(500, async () => { consumed++; return '{"error":"temporary"}' }),
+  })
+  bridge.listChanged()
+  await bridge.advance(300)
+  for (let i = 0; i < 9; i++) { bridge.listChanged(); await bridge.advance(100) }
+  assert.equal(bridge.calls.fetches.length, 1)
+  await bridge.advance(100)
+  assert.equal(bridge.calls.fetches.length, 2)
+  await bridge.advance(1_999)
+  assert.equal(bridge.calls.fetches.length, 2)
+  await bridge.advance(1)
+  assert.equal(bridge.calls.fetches.length, 3)
+  assert.equal(consumed, 3)
+  bridge.dispose()
+})
+
+test('halts stable 400 errors, consumes their body, and resumes on metadata change or reopen', async () => {
+  let consumed = 0
+  const bridge = await loadBridge({
+    sessions: [sessionRow('a', { cwd: '/work' })],
+    fetch: async () => response(400, async () => { consumed++; return '{"error":"bad"}' }),
+  })
+  bridge.listChanged()
+  await bridge.advance(300)
+  for (let i = 0; i < 20; i++) { bridge.listChanged(); await bridge.advance(300) }
+  assert.equal(bridge.calls.fetches.length, 1)
+  bridge.setSession(sessionRow('a', { cwd: '/work', displayTitle: '新标题' }))
+  bridge.listChanged()
+  await bridge.advance(300)
+  assert.equal(bridge.calls.fetches.length, 2)
+  bridge.message({ type: 'synapse:map-ready' })
+  await bridge.advance(300)
+  assert.equal(bridge.calls.fetches.length, 3)
+  assert.equal(consumed, 3)
+})
+
+test('retries unacknowledged deletions until a successful response', async () => {
+  let count = 0
+  const bridge = await loadBridge({
+    sessions: [sessionRow('a', { cwd: '/work' })],
+    fetch: async () => response(++count === 2 ? 503 : 200),
+  })
+  bridge.listChanged()
+  await bridge.advance(300)
+  bridge.deleteSession('a')
+  bridge.listChanged()
+  await bridge.advance(300)
+  await bridge.advance(1_000)
+  assert.deepEqual(bridge.calls.fetches[1].body.removedSessionIds, ['a'])
+  assert.deepEqual(bridge.calls.fetches[2].body.removedSessionIds, ['a'])
+  bridge.listChanged()
+  await bridge.advance(300)
+  assert.equal(bridge.calls.fetches.length, 3)
+})
+
+test('reconciles a deleted session even when its first upload was never acknowledged', async () => {
+  const upload = deferred()
+  let count = 0
+  const bridge = await loadBridge({
+    sessions: [sessionRow('a', { cwd: '/work' })],
+    fetch: async () => ++count === 1 ? upload.promise : response(),
+  })
+  bridge.listChanged()
+  await bridge.advance(300)
+  bridge.deleteSession('a')
+  bridge.listChanged()
+  upload.reject(new Error('lost response after commit'))
+  await bridge.settle()
+  await bridge.advance(1_000)
+  assert.deepEqual(bridge.calls.fetches.at(-1).body, { sessions: [], removedSessionIds: ['a'] })
+})
+
+test('repairs reverted metadata after a possibly committed failed upload', async () => {
+  const upload = deferred()
+  let count = 0
+  const original = sessionRow('a', { cwd: '/work', displayTitle: '原名' })
+  const bridge = await loadBridge({ sessions: [original], fetch: async () => ++count === 2 ? upload.promise : response() })
+  bridge.listChanged()
+  await bridge.advance(300)
+  bridge.setSession(sessionRow('a', { cwd: '/work', displayTitle: '临时改名' }))
+  bridge.listChanged()
+  await bridge.advance(300)
+  bridge.setSession(original)
+  bridge.listChanged()
+  upload.reject(new Error('response lost'))
+  await bridge.settle()
+  await bridge.advance(1_000)
+  assert.equal(bridge.calls.fetches[2].body.sessions[0].title, '原名')
+})
+
+test('acknowledges each batch independently when a later batch fails', async () => {
+  let count = 0
+  const bridge = await loadBridge({
+    sessions: manySessions(),
+    fetch: async () => response(++count === 2 ? 500 : 200),
+  })
+  bridge.listChanged()
+  await bridge.advance(300)
+  assert.equal(bridge.calls.fetches.length, 2)
+  const acknowledged = new Set(bridge.calls.fetches[0].body.sessions.map(row => row.id))
+  await bridge.advance(1_000)
+  const retried = bridge.calls.fetches.slice(2).flatMap(call => call.body.sessions.map(row => row.id))
+  assert.equal(retried.length, 650 - acknowledged.size)
+  assert.ok(retried.every(id => !acknowledged.has(id)))
+})
+
+test('rejects a single oversized metadata row without sending an oversized request', async () => {
+  const bridge = await loadBridge({ sessions: [sessionRow('a', { cwd: '/work', displayTitle: '中'.repeat(9_000) })] })
+  bridge.listChanged()
+  await bridge.advance(300)
+  assert.equal(bridge.calls.fetches.length, 0)
+  assert.equal(bridge.postedOf('synapse:bridge-error').at(-1).message, '单条会话信息过大')
+  bridge.setSession(sessionRow('a', { cwd: '/work' }))
+  bridge.listChanged()
+  await bridge.advance(300)
+  assert.equal(bridge.calls.fetches.length, 1)
+})
+
+test('times out stalled response bodies and aborts outstanding requests on disposal', async () => {
+  const signals = []
+  const bridge = await loadBridge({
+    sessions: [sessionRow('a', { cwd: '/work' })],
+    fetch: async (_url, init) => {
+      signals.push(init.signal)
+      return response(200, () => new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      }))
+    },
+  })
+  bridge.listChanged()
+  await bridge.advance(300)
+  await bridge.advance(15_000)
+  assert.equal(signals[0].aborted, true)
+  await bridge.advance(1_000)
+  assert.equal(signals.length, 2)
+  bridge.dispose()
+  await bridge.settle()
+  assert.equal(signals[1].aborted, true)
+  bridge.listChanged()
+  await bridge.advance(60_000)
+  assert.equal(signals.length, 2)
+})
+
+test('keeps owned running references stable and releases live subscriptions while hidden', async () => {
+  const bridge = await loadBridge({ sessions: [sessionRow('a', { running: true })] })
+  bridge.listChanged()
+  assert.deepEqual(bridge.calls.retain, [])
+  bridge.message({ type: 'synapse:map-ready' })
+  for (let i = 0; i < 20; i++) bridge.listChanged()
+  assert.equal(bridge.calls.retain.length, 1)
+  assert.deepEqual(bridge.calls.released, [])
+  assert.equal(bridge.activeSubscriptions(), 4)
+  bridge.message({ type: 'synapse:close' })
+  assert.deepEqual(bridge.calls.released, ['a'])
+  assert.equal(bridge.activeSubscriptions(), 2)
+  const scans = bridge.calls.scans
+  for (let i = 0; i < 20; i++) { bridge.listChanged(); bridge.mutations() }
+  assert.equal(bridge.calls.retain.length, 1)
+  assert.equal(bridge.calls.scans, scans)
+  bridge.message({ type: 'synapse:map-ready' })
+  assert.equal(bridge.calls.retain.length, 2)
+  assert.equal(bridge.activeSubscriptions(), 4)
+  bridge.dispose()
 })

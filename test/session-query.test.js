@@ -69,7 +69,8 @@ test('session query API returns partial matches and retains validation and Host 
   }
   assert.equal((await request({ sessionIds: ['child'] }, { host: 'untrusted.example' })).status, 403)
   assert.equal((await request({ sessionIds: [] }, { method: 'GET' })).status, 404)
-  assert.equal((await request({ sessionIds: ['x'.repeat(33 * 1024)] })).status, 400)
+  assert.equal((await request({ sessionIds: ['x'.repeat(33 * 1024)] })).status, 200)
+  assert.equal((await request({ sessionIds: ['x'.repeat(4 * 1024 * 1024)] })).status, 400)
   const infoRequest = options => request({}, { method: 'GET', url: '/synapse/api/info', ...options })
   const before = await readFile(dataFile, 'utf8')
   const info = await infoRequest()

@@ -19,7 +19,8 @@ const redirect = /path: '\/synapse', handler: ([^\n]+?) \}\), 'synapse: redirect
 assert(redirect, 'Missing map redirect handler')
 const redirectHandler = vm.runInNewContext(`(${redirect[1]})`)
 const iframePath = /<iframe[^>]*\bsrc="([^"]+)"/.exec(sources['client.js'])?.[1]
-const syncPath = /void fetch\('([^']+)'/.exec(sources['client.js'])?.[1]
+// The relative URL is independent of whether the caller awaits the response.
+const syncPath = /\bfetch\('([^']+)'/.exec(sources['client.js'])?.[1]
 const logoPath = /url\(['"]?([^'")]*deepseek-mark\.svg)['"]?\)/.exec(sources['styles.css'])?.[1]
 assert(iframePath && syncPath && logoPath)
 const apiSource = between(sources['app.js'], 'async function api(', 'function post(')

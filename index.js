@@ -17,6 +17,11 @@ const PLUGIN_INFO = Object.freeze({
   build: packageMetadata.synapseBuild ?? 'release',
 })
 const MAX_BODY_BYTES = 32 * 1024
+const MAX_BULK_BODY_BYTES = 4 * 1024 * 1024
+// Reject ordinary oversized bodies after draining them, so the connection can
+// safely be reused. Unbounded or stalled uploads instead close the connection.
+const MAX_DRAIN_BYTES = 16 * 1024 * 1024
+const BODY_READ_TIMEOUT_MS = 15_000
 const MAX_TITLE_LENGTH = 120
 const MAX_NOTE_LENGTH = 4_000
 // Projected message text cap: longer replies truncate with a marker pointing
@@ -1081,15 +1086,50 @@ function workspaceTitle(cwd, fallbackTitle) {
   return segment && segment.trim() !== '' ? segment : fallbackTitle
 }
 
-async function readJson(req) {
-  const chunks = []
-  let length = 0
-  for await (const chunk of req) {
-    length += chunk.length
-    if (length > MAX_BODY_BYTES) throw new InputError('请求内容过大')
-    chunks.push(chunk)
-  }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { throw new InputError('请求不是有效 JSON') }
+async function readJson(req, maximum = MAX_BODY_BYTES) {
+  const body = await new Promise((resolve, reject) => {
+    let chunks = []
+    let length = 0
+    let oversized = false
+    let timer
+    const cleanup = () => {
+      clearTimeout(timer)
+      req.removeListener('data', onData)
+      req.removeListener('end', onEnd)
+      req.removeListener('error', onError)
+      req.removeListener('aborted', onAborted)
+    }
+    const onError = error => { cleanup(); reject(error) }
+    const closeUpload = message => {
+      req.pause()
+      const error = new InputError(message)
+      error.closeConnection = true
+      onError(error)
+    }
+    const onData = chunk => {
+      length += chunk.length
+      if (!oversized && length > maximum) {
+        oversized = true
+        chunks = []
+      }
+      if (length > MAX_DRAIN_BYTES) return closeUpload('请求内容过大')
+      if (!oversized) chunks.push(chunk)
+    }
+    const onEnd = () => {
+      cleanup()
+      if (oversized) return reject(new InputError('请求内容过大'))
+      resolve(Buffer.concat(chunks, length))
+    }
+    const onAborted = () => onError(new Error('请求已中断'))
+    if (Number(req.headers['content-length']) > MAX_DRAIN_BYTES) return closeUpload('请求内容过大')
+    req.on('data', onData)
+    req.on('end', onEnd)
+    req.on('error', onError)
+    req.on('aborted', onAborted)
+    timer = setTimeout(() => closeUpload('请求读取超时'), BODY_READ_TIMEOUT_MS)
+    timer.unref?.()
+  })
+  try { return JSON.parse(body.toString('utf8')) } catch { throw new InputError('请求不是有效 JSON') }
 }
 
 function sendJson(res, status, body) {
@@ -1206,7 +1246,7 @@ export function apply(ctx, config) {
         if (req.method === 'GET') return sendJson(res, 200, { workspaces: await store.list() })
         if (req.method === 'POST') return sendJson(res, 201, { workspace: await store.create((await readJson(req)).title) })
       }
-      if (path === '/synapse/api/threads/query' && req.method === 'POST') return sendJson(res, 200, { threads: await store.threadsForSessions((await readJson(req))?.sessionIds) })
+      if (path === '/synapse/api/threads/query' && req.method === 'POST') return sendJson(res, 200, { threads: await store.threadsForSessions((await readJson(req, MAX_BULK_BODY_BYTES))?.sessionIds) })
       const workspace = /^\/synapse\/api\/workspaces\/([0-9a-f-]+)$/i.exec(path)
       if (workspace !== null) {
         if (req.method === 'GET') return sendJson(res, 200, { workspace: await store.get(workspace[1]) })
@@ -1214,7 +1254,7 @@ export function apply(ctx, config) {
       }
       const branch = /^\/synapse\/api\/threads\/([0-9a-f-]+)\/branch$/i.exec(path)
       if (branch !== null && req.method === 'POST') return sendJson(res, 201, { thread: await store.branch(branch[1], await readJson(req)) })
-      if (path === '/synapse/api/sessions/sync' && req.method === 'POST') { const body = await readJson(req); return sendJson(res, 200, { workspaces: await store.syncSessions(body.sessions, body.removedSessionIds) }) }
+      if (path === '/synapse/api/sessions/sync' && req.method === 'POST') { const body = await readJson(req, MAX_BULK_BODY_BYTES); return sendJson(res, 200, { workspaces: await store.syncSessions(body?.sessions, body?.removedSessionIds) }) }
       const messages = /^\/synapse\/api\/threads\/([0-9a-f-]+)\/messages$/i.exec(path)
       if (messages !== null && req.method === 'POST') return sendJson(res, 201, { thread: await store.addMessage(messages[1], (await readJson(req)).text) })
       const full = /^\/synapse\/api\/threads\/([0-9a-f-]+)\/full$/i.exec(path)
@@ -1244,6 +1284,12 @@ export function apply(ctx, config) {
       if (thread !== null && req.method === 'DELETE') return sendJson(res, 200, await store.removeThread(thread[1]))
       return sendJson(res, 404, { error: '接口不存在' })
     } catch (error) {
+      if (req.aborted || res.destroyed) return
+      if (error.closeConnection) {
+        res.shouldKeepAlive = false
+        res.setHeader('connection', 'close')
+        res.once('finish', () => req.destroy())
+      }
       if (error instanceof InputError) return sendJson(res, 400, { error: error.message })
       if (error instanceof NotFoundError) return sendJson(res, 404, { error: error.message })
       ctx.logger.error(error instanceof Error ? error : new Error(String(error)))
