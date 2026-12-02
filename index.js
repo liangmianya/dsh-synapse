@@ -113,6 +113,10 @@ export class WorkspaceStore {
       const metadata = value => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw new InputError('卡片信息必须是对象')
         const result = {}
+        if (Object.hasOwn(value, 'hidden')) {
+          if (typeof value.hidden !== 'boolean') throw new InputError('hidden 必须为布尔值')
+          result.hidden = value.hidden
+        }
         if (Object.hasOwn(value, 'groupId')) {
           if (value.groupId !== null && !next.groups.some(group => group.id === value.groupId)) throw new InputError('分区不存在')
           result.groupId = value.groupId

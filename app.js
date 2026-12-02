@@ -1104,6 +1104,7 @@ function organizeConversationCards(cards, threads) {
       item.groupId = Object.hasOwn(stored, 'groupId') ? stored.groupId
         : item.turnIndex > 0 && parent ? parent.groupId : Object.hasOwn(defaults, 'groupId') ? defaults.groupId : parent?.groupId ?? null
       if (!groupIds.has(item.groupId)) item.groupId = null
+      item.hidden = stored.hidden === true
       item.tags = stored.tags ?? defaults.tags ?? []
       const position = stored.position ?? (!item.positionLocked && item.turnIndex === 0 ? defaults.position : undefined)
       if (position) { item.position = { ...position }; item.positionLocked = true }
@@ -1249,6 +1250,7 @@ function scopedConversationCards(cards, threads, rootId = state.focusedThreadId)
 }
 
 function conversationGraphView(cards, collapsedCardIds = state.collapsedCardIds) {
+  const removedIds = new Set(cards.filter(card => card.hidden).map(card => card.id))
   const cardIds = new Set(cards.map(card => card.id))
   const childrenByParent = new Map()
   for (const card of cards) {
@@ -1261,7 +1263,7 @@ function conversationGraphView(cards, collapsedCardIds = state.collapsedCardIds)
   const hiddenIds = new Set()
   const cyclicCollapsedIds = new Set()
   for (const rootId of collapsedCardIds) {
-    if (!cardIds.has(rootId)) continue
+    if (!cardIds.has(rootId) || removedIds.has(rootId)) continue
     const visited = new Set([rootId])
     const pending = [rootId]
     while (pending.length > 0) {
@@ -1336,7 +1338,7 @@ function conversationGraphView(cards, collapsedCardIds = state.collapsedCardIds)
   }
 
   return {
-    cards: cards.filter(card => !hiddenIds.has(card.id)),
+    cards: cards.filter(card => !card.hidden && !hiddenIds.has(card.id)),
     childCounts: new Map(cards.map(card => [card.id, childrenByParent.get(card.id)?.length ?? 0])),
     descendantCounts,
   }
@@ -1391,6 +1393,7 @@ function conversationCard(card, graph, overview = false) {
       : `${renderMarkdown(answerText.slice(0, MAP_FACE_TEXT), !card.answer.pending)}${answerText.length > MAP_FACE_TEXT ? '<p class="card-face-notice">点击卡片查看完整回答</p>' : ''}${card.answer.pending ? '<p class="thread-answer-pending">正在回复</p>' : ''}`
   const question = String(card.question ?? '').slice(0, 800)
   return `<article class="thread-card ${selected}${overview ? ' card-overview' : ''}" data-card-id="${escapeHtml(card.id)}" data-position-key="${escapeHtml(card.positionKey)}" data-thread="${card.dshThreadId}" style="left:${card.position.x}px;top:${card.position.y}px;--thread-color:#3478f6">
+    <button class="card-remove" type="button" data-action="remove-card" data-card="${escapeHtml(card.id)}" aria-label="移出此卡片" title="仅移除此卡片，保留原对话，可恢复" ${card.questionMessage?.pending ? 'disabled' : ''}>×</button>
     <button class="node-handle" data-drag-card="${card.id}" aria-label="拖动 ${escapeHtml(question)}" title="拖动卡片"></button>
     ${continueButton}${foldButton}${branchButton}
     <div class="thread-card-head" data-card-drag-title><span class="topic-dot"></span><button class="thread-title" data-action="select-card" data-thread="${card.dshThreadId}" data-card="${escapeHtml(card.id)}" title="单击阅读 · 拖动移动 · 双击查看完整会话：${escapeHtml(question)}">${escapeHtml(question)}</button></div>
@@ -2036,17 +2039,6 @@ function openSupportPrompt() {
   }
 }
 
-function branchCardPosition(parent, cards) {
-  const x = parent.position.x + 365
-  let y = parent.position.y + CARD_HEIGHT + CARD_GAP_Y
-  for (const card of cards) {
-    if (card.parentId === parent.id && card.position.x < x + CARD_WIDTH && card.position.x + CARD_WIDTH > x && card.position.y >= parent.position.y) {
-      y = Math.max(y, card.position.y + CARD_HEIGHT + CARD_GAP_Y)
-    }
-  }
-  return firstAvailableCardPosition({ x, y }, cards.map(card => card.position))
-}
-
 function draftPlacement(cards) {
   const draft = state.draft
   if (draft === null || draft.kind === 'new') return null
@@ -2054,8 +2046,8 @@ function draftPlacement(cards) {
     ? cards.filter(card => card.dshThreadId === draft.parentId).at(-1)
     : cards.find(card => card.id === draft.anchorId)
   if (parent === undefined) return null
-  return { parent, position: draft.position ?? (draft.kind === 'branch' ? branchCardPosition(parent, cards)
-    : firstAvailableCardPosition({ x: parent.position.x + 365, y: parent.position.y }, cards.map(card => card.position))) }
+  return { parent, position: draft.position ?? { x: parent.position.x + 365,
+    y: parent.position.y + (draft.kind === 'branch' ? CARD_HEIGHT + CARD_GAP_Y : 0) } }
 }
 
 function draftCard(cards) {
@@ -2063,7 +2055,7 @@ function draftCard(cards) {
   if (draft?.kind === 'new') return `<article class="thread-card draft-card first-session-card" data-card-id="draft" style="left:${draft.position?.x ?? 86}px;top:${draft.position?.y ?? 82}px;--thread-color:#3478f6">
     <button class="node-handle" data-drag-card="draft" aria-label="拖动草稿" title="拖动草稿"></button>
     <div class="thread-card-head" data-card-drag-title><span class="topic-dot"></span><strong>新会话</strong></div>
-    <form class="draft-branch-form" data-draft>${newSessionOrganizationFields(draft)}<textarea maxlength="4000" placeholder="输入第一条消息" ${draft.sending ? 'disabled' : ''}>${escapeHtml(draft.text)}</textarea>${draftActions(draft)}</form>
+    <form class="draft-branch-form" data-draft data-morph-key="draft:${draft.kind}:${escapeHtml(draft.parentId ?? '')}:${escapeHtml(draft.anchorId ?? '')}">${newSessionOrganizationFields(draft)}<textarea maxlength="4000" placeholder="输入第一条消息" ${draft.sending ? 'disabled' : ''}>${escapeHtml(draft.text)}</textarea>${draftActions(draft)}</form>
   </article>`
   const placement = draftPlacement(cards)
   if (draft === null || placement === null) return ''
@@ -2071,7 +2063,7 @@ function draftCard(cards) {
   return `<article class="thread-card draft-card" data-card-id="draft" style="left:${placement.position.x}px;top:${placement.position.y}px;--thread-color:#3478f6">
     <button class="node-handle" data-drag-card="draft" aria-label="拖动草稿" title="拖动草稿"></button>
     <div class="thread-card-head" data-card-drag-title><span class="topic-dot"></span><strong>${continuing ? '新的追问' : '新的分支'}</strong></div>
-    <form class="draft-branch-form" data-draft>${draftQuickPhrases(draft)}${continuing ? '' : `<div class="draft-organization">${draftGroupField(draft)}</div>`}<textarea maxlength="4000" placeholder="${continuing ? '输入追问' : '输入这个分支的新问题'}" ${draft.sending ? 'disabled' : ''}>${escapeHtml(draft.text)}</textarea>${draftActions(draft)}</form>
+    <form class="draft-branch-form" data-draft data-morph-key="draft:${draft.kind}:${escapeHtml(draft.parentId ?? '')}:${escapeHtml(draft.anchorId ?? '')}">${draftQuickPhrases(draft)}${continuing ? '' : `<div class="draft-organization">${draftGroupField(draft)}</div>`}<textarea maxlength="4000" placeholder="${continuing ? '输入追问' : '输入这个分支的新问题'}" ${draft.sending ? 'disabled' : ''}>${escapeHtml(draft.text)}</textarea>${draftActions(draft)}</form>
   </article>`
 }
 
@@ -2436,7 +2428,8 @@ function syncCanvasGroups() {
 
 function organizationToolbar() {
   const count = state.selectedCardIds.size
-  return `<div class="canvas-organization-toolbar canvas-controls canvas-control-group" data-morph-key="organization-toolbar" aria-label="卡片分类操作"><span role="status" aria-live="polite">${count ? `已选 ${count} 张` : '框选卡片后分类'}</span><button type="button" data-action="edit-organization" data-kind="create" ${!count || state.organizationPending ? 'disabled' : ''}>新建分区</button><button type="button" data-action="edit-organization" data-kind="assign" ${!count || !state.workspace?.organization?.groups.length || state.organizationPending ? 'disabled' : ''}>加入分区</button><button type="button" data-action="edit-organization" data-kind="remove" ${!count || state.organizationPending ? 'disabled' : ''}>移出分区</button><button type="button" data-action="edit-organization" data-kind="tags" ${!count || state.organizationPending ? 'disabled' : ''}>标签</button></div>`
+  const removed = Object.values(state.workspace?.organization?.cards ?? {}).filter(card => card.hidden).length
+  return `<div class="canvas-organization-toolbar canvas-controls canvas-control-group" data-morph-key="organization-toolbar" aria-label="卡片分类操作"><span role="status" aria-live="polite">${count ? `已选 ${count} 张` : '框选卡片后分类'}</span><button type="button" data-action="edit-organization" data-kind="create" ${!count || state.organizationPending ? 'disabled' : ''}>新建分区</button><button type="button" data-action="edit-organization" data-kind="assign" ${!count || !state.workspace?.organization?.groups.length || state.organizationPending ? 'disabled' : ''}>加入分区</button><button type="button" data-action="edit-organization" data-kind="remove" ${!count || state.organizationPending ? 'disabled' : ''}>移出分区</button><button type="button" data-action="edit-organization" data-kind="tags" ${!count || state.organizationPending ? 'disabled' : ''}>标签</button>${removed ? `<button type="button" data-action="restore-cards" ${state.organizationPending ? 'disabled' : ''} title="恢复此工作区全部移出的卡片">恢复移出卡片（${removed}）</button>` : ''}</div>`
 }
 
 function syncOrganizationToolbar() {
@@ -2447,6 +2440,20 @@ function syncOrganizationToolbar() {
 function organizationFilter() {
   const tags = [...new Set((canvasGraphCache ? [...canvasGraphCache.allById.values()] : []).flatMap(card => card.tags ?? []))].sort()
   return styledSelect({ id: 'canvas-tag-filter', label: '筛选标签', value: state.tagFilter ?? '', options: [{ value: '', label: '全部标签' }, ...tags.map(tag => ({ value: tag, label: tag }))], attributes: 'data-tag-filter' })
+}
+
+async function removeCanvasCard(id) {
+  const card = canvasGraphCache?.allById.get(id)
+  if (!card) throw new Error('卡片不存在，请刷新后重试')
+  if (card.questionMessage?.pending) throw new Error('请等待消息提交后再移出卡片')
+  if (state.draft && draftPlacement([...canvasGraphCache.allById.values()])?.parent.id === id) throw new Error('请先完成或取消基于此卡片的草稿')
+  await saveOrganization({ cards: [{ id, hidden: true, position: { ...card.position } }] })
+  if (state.inspectorCardId === id) closeCardInspector({ animate: false })
+}
+
+function restoreCanvasCards() {
+  const ids = Object.entries(state.workspace?.organization?.cards ?? {}).filter(([, card]) => card.hidden).map(([id]) => id)
+  return saveOrganization({ cards: ids.map(id => ({ id, hidden: false })) })
 }
 
 async function assignCanvasGroup(ids, groupId) {
@@ -3817,6 +3824,8 @@ app.addEventListener('click', async event => {
   }
   const thread = state.workspace?.threads.find(item => item.id === button.dataset.thread)
   try {
+    if (button.dataset.action === 'remove-card') { await removeCanvasCard(button.dataset.card); return }
+    if (button.dataset.action === 'restore-cards') { await restoreCanvasCards(); return }
     if (button.dataset.action === 'edit-organization') { openOrganizationDialog(button.dataset.kind, button.dataset.group); return }
     if (button.dataset.action === 'retry-organization') {
       if (state.organizationRetry?.workspaceId === state.workspace?.id) await saveOrganization(state.organizationRetry.input)

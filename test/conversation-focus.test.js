@@ -97,7 +97,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
     snippet('function visibleThreads(', 'function persistedMessagesFor('),
     snippet('function sessionSignature(', 'function workspaceChoices('),
     snippet('function overlapsCard(', 'function canvasConnectors('),
-    snippet('function branchCardPosition(', 'function draftCard('),
+    snippet('function draftPlacement(', 'function draftCard('),
     snippet('let canvasGraphRevision =', 'function canvasWorldBounds('),
     snippet('function canvasScopeControls(', 'function isProcessMessage('),
     snippet('function performCanvasAction(', 'function openCanvasMenu('),
