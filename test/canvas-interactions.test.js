@@ -92,6 +92,9 @@ function harness() {
       for (const card of context.state.canvasCardsById.values()) if (context.state.cardPositions.has(card.id))
         saves.push({ id: card.id, position: plain(context.state.cardPositions.get(card.id)), aliases: card.positionKey ? [card.positionKey] : [] })
     },
+    syncOrganizationToolbar() {}, syncCanvasGroups() {}, canvasGroupBounds: () => [],
+    saveOrganization: async () => {}, setError: error => { throw error },
+    CARD_WIDTH: 310, CARD_HEIGHT: 276,
     refreshCardConnectors() {}, applyCanvasTransform() {}, syncCanvasViewport() {}, deferCanvasRefresh() {},
     cancelCanvasZoom() {}, closeSelectMenu() {}, closeCanvasMenu() {}, closeCardInspector() {},
     zoomCanvasAtCenter: delta => actions.push(['zoom', delta]),
@@ -299,4 +302,31 @@ test('group drag moves unmounted selected cards together, preserves spacing and 
   h.down()
   h.up({ clientX: 60, clientY: 40 })
   assert.deepEqual(h.saves.map(item => item.position), [{ x: 200, y: 260 }, { x: 900, y: 260 }])
+})
+
+test('dragging a group header moves hidden members too and Escape restores the group anchor', () => {
+  const h = harness()
+  const group = { id: 'g', title: '主题', position: { x: 86, y: 82 } }
+  h.state.workspace = { organization: { groups: [group] } }
+  h.dataCard.groupId = 'g'
+  const hidden = { id: 'hidden', groupId: 'g', position: { x: 800, y: 200 } }
+  h.context.canvasGraphCache.allById = new Map([['a', h.dataCard], ['hidden', hidden]])
+  h.card.dataset = { groupDrag: 'g' }
+  h.card.matches.set('.canvas-viewport', h.viewport)
+  h.card.matches.set('[data-group-drag]', h.card)
+  const writes = []
+  h.context.saveOrganization = async input => { writes.push(plain(input)) }
+  h.down({ target: h.card })
+  h.up({ target: h.card, clientX: 60, clientY: 40 })
+  assert.deepEqual(plain(hidden.position), { x: 900, y: 260 })
+  assert.deepEqual(plain(group.position), { x: 186, y: 142 })
+  assert.equal(writes[0].cards.length, 2)
+  assert.equal(writes[0].group.id, 'g')
+  h.down({ target: h.card })
+  h.move({ target: h.card, clientX: 100, clientY: 80 })
+  h.step()
+  h.key('Escape')
+  assert.deepEqual(plain(hidden.position), { x: 900, y: 260 })
+  assert.deepEqual(plain(group.position), { x: 186, y: 142 })
+  assert.equal(writes.length, 1)
 })

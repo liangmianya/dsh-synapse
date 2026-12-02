@@ -70,6 +70,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
     bodyRevision: () => 'revision',
     markdownCache: { clear() {} },
     applyCanvasTransform() {}, syncCanvasViewport() {}, clearViewCaches() {}, cancelCanvasZoom() {}, resetCanvasInteraction() {},
+    syncOrganizationToolbar() {}, organizationFilter: () => '', organizationToolbar: () => '', renderCanvasGroups: () => '',
     syncCanvasZoomLabel() {}, canvasTool: 'select', activeCanvasMenu: null,
     canvasViewport: () => null,
     canReplaceView: () => true,

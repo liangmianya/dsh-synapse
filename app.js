@@ -106,7 +106,7 @@ const OVERVIEW_ZOOM = .55
 const DETAIL_PAGE_MESSAGES = 40
 const state = {
   summaries: [], workspace: null, activeId: null, selectedCardId: null, selectedCardIds: new Set(), mode: 'canvas', zoom: 1, currentDsh: null, sidebarCollapsed: false, hostToggleVisible: true,
-  focusedThreadId: null, canvasFocusRevision: 0,
+  focusedThreadId: null, canvasFocusRevision: 0, tagFilter: '', organizationPending: 0, organizationRetry: null,
   dshWorkspaces: [], selectedDshWorkspaceId: null,
   historyBySession: new Map(), historyRequests: new Map(), pendingReplies: new Map(), pendingRpc: new Map(), liveReplies: new Map(),
   // Message bodies are not part of the workspace payload; they are fetched per
@@ -196,7 +196,7 @@ function pruneWorkspaceCaches() {
   reconcileCanvasFocus(threads, switched)
   const removed = switched || [...cacheThreadIds].some(id => !ids.has(id))
   const belongs = key => ids.has(key.slice(0, key.indexOf(':')))
-  if (switched) { state.selectedCardIds.clear(); clearViewCaches() }
+  if (switched) { state.tagFilter = ''; state.selectedCardIds.clear(); clearViewCaches() }
   else bodyLoader.retainThreads(ids)
   if (removed) {
     markdownCache.clear()
@@ -264,6 +264,7 @@ function rememberCardPosition(cardId, position, aliases = []) {
 }
 
 function resetCardPositions() {
+  const workspaceId = state.workspace?.id
   invalidateCanvasGraph()
   state.cardPositions.clear()
   persistCardPositions()
@@ -271,6 +272,11 @@ function resetCardPositions() {
     localStorage.removeItem(LEGACY_CARD_POSITIONS_KEY)
     localStorage.removeItem('dsh-synapse:card-positions:v2')
   } catch { /* Private browsing may disable local storage. */ }
+  if (Object.values(state.workspace?.organization?.cards ?? {}).some(card => card.position)) {
+    void saveOrganization({ resetPositions: true }).then(() => {
+      if (state.workspace?.id === workspaceId) { resetCanvasCamera(); render() }
+    }).catch(setError)
+  }
 }
 
 function resetCanvasCamera() {
@@ -334,7 +340,7 @@ function messagesFromEvents(events) {
 async function loadThreadHistory() {}
 
 function canReplaceView() {
-  return state.draft === null && !state.dragging && !state.canvasGesture && Date.now() >= state.canvasRefreshAfter && !document.activeElement?.matches('textarea')
+  return !state.organizationPending && (!state.organizationRetry || state.organizationRetry.workspaceId !== state.workspace?.id) && state.draft === null && !state.dragging && !state.canvasGesture && Date.now() >= state.canvasRefreshAfter && !document.activeElement?.matches('textarea')
 }
 
 function deferCanvasRefresh(delay = 700) {
@@ -395,8 +401,14 @@ async function threadsForDshWorkspace(workspace) {
   return threads
 }
 
-function dshWorkspaceProjection(workspace, threads) {
-  return { id: `dsh:${workspace.id}`, title: workspace.title, cwd: workspace.path, threads }
+function dshWorkspaceProjection(workspace, threads, organization) {
+  return { id: `dsh:${workspace.id}`, title: workspace.title, cwd: workspace.path, threads, organization }
+}
+
+async function loadDshWorkspace(workspace) {
+  const [threads, body] = await Promise.all([threadsForDshWorkspace(workspace),
+    api(`/synapse/api/organization/${encodeURIComponent(`dsh:${workspace.id}`)}`)])
+  return dshWorkspaceProjection(workspace, threads, body.organization)
 }
 
 async function openDshWorkspace(id, { renderAfter = true, preserveCanvasCamera = false, userInitiated = false } = {}) {
@@ -414,11 +426,11 @@ async function openDshWorkspace(id, { renderAfter = true, preserveCanvasCamera =
   try {
     state.selectedDshWorkspaceId = id
     const summariesSignature = JSON.stringify(state.summaries)
-    const threads = await threadsForDshWorkspace(workspace)
+    const projection = await loadDshWorkspace(workspace)
     if (load !== state.workspaceLoad || workspace !== selectedDshWorkspace()) return false
     const nextWorkspaceId = `dsh:${workspace.id}`
     if (state.workspace?.id !== nextWorkspaceId && !preserveCanvasCamera) resetCanvasCamera()
-    state.workspace = dshWorkspaceProjection(workspace, threads)
+    state.workspace = projection
     pruneWorkspaceCaches()
     state.workspaceFingerprint = JSON.stringify(state.workspace)
     state.workspaceSummariesSignature = summariesSignature
@@ -501,7 +513,7 @@ async function refreshCurrentWorkspace() {
   const selected = selectedDshWorkspace()
   const summariesSignature = JSON.stringify(state.summaries)
   const workspace = current.id.startsWith('dsh:')
-    ? (selected === undefined ? null : dshWorkspaceProjection(selected, await threadsForDshWorkspace(selected)))
+    ? (selected === undefined ? null : await loadDshWorkspace(selected))
     : (await api(`/synapse/api/workspaces/${current.id}`)).workspace
   if (workspace === null || state.workspace !== current || load !== state.workspaceLoad || state.workspaceLoadBusy || selected !== selectedDshWorkspace() || !canReplaceView()) return false
   // A failed fetch never advances this signature: the next poll must retry
@@ -676,7 +688,10 @@ async function submitDraft() {
   render()
   try {
     if (draft.kind === 'new') {
-      const session = await dshRpc('synapse:create-session', { workspaceId: state.selectedDshWorkspaceId, cwd: state.currentDsh?.cwd })
+      const tags = parseCanvasTags(draft.tags ?? '')
+      const session = draft.session ?? await dshRpc('synapse:create-session', { workspaceId: state.selectedDshWorkspaceId, cwd: state.currentDsh?.cwd })
+      draft.session = session
+      await saveOrganization({ session: { id: session.id, tags, groupId: draft.groupId || null } })
       await dshRpc('synapse:send-message', { sessionId: session.id, text })
       state.draft = null
       render()
@@ -692,7 +707,12 @@ async function submitDraft() {
       await sendMessage(parent, text)
       return
     }
-    const session = await dshRpc('synapse:fork-session', { sessionId: parent.dshSessionId, atSeq: draft.atSeq })
+    const sourceCards = conversationCards(state.workspace.threads)
+    const sourceCard = sourceCards.find(card => card.id === draft.anchorId)
+      ?? sourceCards.filter(card => card.dshThreadId === parent.id).at(-1)
+    const session = draft.session ?? await dshRpc('synapse:fork-session', { sessionId: parent.dshSessionId, atSeq: draft.atSeq })
+    draft.session = session
+    await saveOrganization({ session: { id: session.id, groupId: sourceCard?.groupId ?? null, tags: [] } })
     if (draft.anchorId !== undefined) rememberBranchAnchor(session.id, draft.anchorId)
     const result = await api(`/synapse/api/threads/${parent.id}/branch`, { method: 'POST', body: JSON.stringify({ title: text.slice(0, 42), dshSessionId: session.id, dshSessionTitle: session.title, position: branchPosition }) })
     if (state.workspace !== null && !state.workspace.threads.some(thread => thread.id === result.thread.id || thread.dshSessionId === result.thread.dshSessionId)) state.workspace.threads.push(result.thread)
@@ -942,7 +962,7 @@ function initialCanvasCamera(cards) {
 function placeConversationCards(cards) {
   const saved = new Map(cards.flatMap(card => {
     if (card.positionLocked !== true) return []
-    const position = state.cardPositions.get(card.id) ?? state.cardPositions.get(card.positionKey)
+    const position = state.workspace?.organization?.cards[card.id]?.position ?? state.cardPositions.get(card.id) ?? state.cardPositions.get(card.positionKey)
     return position === undefined ? [] : [[card.id, { x: position.x, y: position.y }]]
   }))
   const occupied = new SynapseCache.RegionIndex()
@@ -1015,6 +1035,59 @@ function layoutConversationGraph(cards, threads) {
     if (!card.positionLocked) card.position = card.naturalPosition
   }
   return placeConversationCards(cards)
+}
+
+function organizeConversationCards(cards, threads) {
+  const organization = state.workspace?.organization
+  if (!organization) return cards
+  const byId = new Map(cards.map(card => [card.id, card]))
+  const groupIds = new Set(organization.groups.map(group => group.id))
+  const sessions = new Map(threads.map(thread => [thread.id, thread.dshSessionId]))
+  const resolved = new Set()
+  for (const card of cards) {
+    const chain = [], visiting = new Set()
+    let current = card
+    while (current && !resolved.has(current.id) && !visiting.has(current.id)) {
+      visiting.add(current.id); chain.push(current); current = byId.get(current.parentId)
+    }
+    while (chain.length) {
+      const item = chain.pop()
+      const stored = organization.cards[item.id] ?? {}
+      const defaults = organization.sessions[sessions.get(item.dshThreadId)] ?? {}
+      const parent = byId.get(item.parentId)
+      item.groupId = Object.hasOwn(stored, 'groupId') ? stored.groupId
+        : item.turnIndex > 0 && parent ? parent.groupId : Object.hasOwn(defaults, 'groupId') ? defaults.groupId : parent?.groupId ?? null
+      if (!groupIds.has(item.groupId)) item.groupId = null
+      item.tags = stored.tags ?? defaults.tags ?? []
+      if (stored.position) { item.position = { ...stored.position }; item.positionLocked = true }
+      resolved.add(item.id)
+    }
+  }
+  return cards
+}
+
+function placeGroupedCards(cards) {
+  const groups = state.workspace?.organization?.groups ?? []
+  for (const group of groups) {
+    const members = cards.filter(card => card.groupId === group.id)
+    const placed = members.filter(card => card.positionLocked)
+    const origin = placed.length ? { x: Math.min(...placed.map(card => card.position.x)), y: Math.min(...placed.map(card => card.position.y)) } : group.position
+    const occupied = new SynapseCache.RegionIndex()
+    for (const card of placed) occupied.set(card)
+    let slot = 0
+    for (const card of members) {
+      if (card.positionLocked) continue
+      let position
+      do {
+        position = { x: origin.x + (slot % 3) * (CARD_WIDTH + 48), y: origin.y + Math.floor(slot / 3) * (CARD_HEIGHT + 64) }
+        slot++
+      } while (occupied.query({ left: position.x - 24, right: position.x + CARD_WIDTH + 24,
+        top: position.y - 32, bottom: position.y + CARD_HEIGHT + 32 }).length)
+      card.position = position
+      occupied.set(card)
+    }
+  }
+  return cards
 }
 
 function conversationCards(threads) {
@@ -1123,7 +1196,8 @@ function conversationCards(threads) {
       card.parentId = state.branchAnchors.get(card.dshThreadId) ?? inheritedTurn?.id ?? null
     }
   }
-  return layoutConversationGraph(cards, threads)
+  organizeConversationCards(cards, threads)
+  return placeGroupedCards(layoutConversationGraph(cards, threads))
 }
 
 function conversationThreadScope(threads, rootId) {
@@ -1297,7 +1371,7 @@ function conversationCard(card, graph, overview = false) {
     <button class="node-handle" data-drag-card="${card.id}" aria-label="拖动 ${escapeHtml(question)}" title="拖动卡片"></button>
     ${continueButton}${foldButton}${branchButton}
     <div class="thread-card-head" data-card-drag-title><span class="topic-dot"></span><button class="thread-title" data-action="select-card" data-thread="${card.dshThreadId}" data-card="${escapeHtml(card.id)}" title="单击阅读 · 拖动移动 · 双击查看完整会话：${escapeHtml(question)}">${escapeHtml(question)}</button></div>
-    <div class="thread-meta"><span>${source}</span><span>第 ${card.turnIndex + 1} 轮</span>${card.error === null ? '' : '<span class="card-error-status">失败</span>'}${card.processCount > 0 ? `<span class="card-process-count">工具 ${card.processCount}</span>` : ''}</div>
+    <div class="thread-meta"><span>${source}</span><span>第 ${card.turnIndex + 1} 轮</span>${card.error === null ? '' : '<span class="card-error-status">失败</span>'}${card.processCount > 0 ? `<span class="card-process-count">工具 ${card.processCount}</span>` : ''}${(card.tags ?? []).map(tag => `<span class="canvas-tag">${escapeHtml(tag)}</span>`).join('')}</div>
     <div class="thread-answer">${faceAnswer}${card.error === null ? '' : `<p class="thread-answer-error">本轮失败：${escapeHtml(String(card.error.text ?? '').slice(0, 300))}</p>`}</div>
     <footer><button data-action="show-thread" data-thread="${card.dshThreadId}" data-card="${escapeHtml(card.id)}" title="查看完整会话" aria-label="查看完整会话"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 8.5 8 2.5l6 6V13.5a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5Z"/><path d="M6.2 14v-3.6a1.8 1.8 0 0 1 3.6 0V14" /></svg>详情</button><button data-action="open-dsh" data-thread="${card.dshThreadId}" data-seq="${Number.isInteger(card.sourceSeq) ? card.sourceSeq : ''}" title="在 DSH 中打开" aria-label="在 DSH 中打开"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5H4.5A1.5 1.5 0 0 0 3 5v6.5A1.5 1.5 0 0 0 4.5 13H11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M9.5 3.5h3v3M12.4 3.6 7.5 8.5"/></svg>DSH</button><button data-action="archive-thread" data-thread="${card.dshThreadId}" title="归档此会话" aria-label="归档此会话"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5h11M5.5 7v5.5a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1V7"/><path d="M4 5 5 2.8a.7.7 0 0 1 .6-.4h4.8a.7.7 0 0 1 .6.4L12 5M6 9.5h4"/></svg>归档</button></footer>
   </article>`
@@ -1953,7 +2027,7 @@ function draftCard(cards) {
   const draft = state.draft
   if (draft?.kind === 'new') return `<article class="thread-card draft-card first-session-card" data-card-id="draft" style="left:86px;top:82px;--thread-color:#3478f6">
     <div class="thread-card-head"><span class="topic-dot"></span><strong>新会话</strong></div>
-    <form class="draft-branch-form" data-draft><textarea maxlength="4000" placeholder="输入第一条消息" ${draft.sending ? 'disabled' : ''}>${escapeHtml(draft.text)}</textarea>${draftActions(draft)}</form>
+    <form class="draft-branch-form" data-draft>${newSessionOrganizationFields(draft)}<textarea maxlength="4000" placeholder="输入第一条消息" ${draft.sending ? 'disabled' : ''}>${escapeHtml(draft.text)}</textarea>${draftActions(draft)}</form>
   </article>`
   const placement = draftPlacement(cards)
   if (draft === null || placement === null) return ''
@@ -1990,12 +2064,13 @@ function cancelRegionWork() {
 
 function ensureCanvasGraph(threads) {
   if (canvasGraphCache?.workspace === state.workspace && canvasGraphCache.revision === canvasGraphRevision
-    && canvasGraphCache.focusedThreadId === state.focusedThreadId) return
+    && canvasGraphCache.focusedThreadId === state.focusedThreadId && canvasGraphCache.tagFilter === state.tagFilter) return
   // Lay out the complete workspace before filtering, so focusing never moves
   // automatically positioned cards or changes the saved drag coordinates.
   const allCards = conversationCards(threads)
   const scopedCards = scopedConversationCards(allCards, threads)
   const graph = conversationGraphView(scopedCards)
+  if (state.tagFilter) graph.cards = graph.cards.filter(card => card.tags?.includes(state.tagFilter))
   const index = new SynapseCache.RegionIndex()
   const children = new Map()
   const byMessage = new Map()
@@ -2011,7 +2086,7 @@ function ensureCanvasGraph(threads) {
       if (Number.isInteger(message?.sourceSeq)) byMessage.set(`${card.dshThreadId}:${message.sourceSeq}`, card.id)
     }
   }
-  canvasGraphCache = { workspace: state.workspace, revision: canvasGraphRevision, focusedThreadId: state.focusedThreadId, graph, index, children, byMessage,
+  canvasGraphCache = { workspace: state.workspace, revision: canvasGraphRevision, focusedThreadId: state.focusedThreadId, tagFilter: state.tagFilter, graph, index, children, byMessage,
     allById: new Map(allCards.map(card => [card.id, card])), scopeCardIds: new Set(scopedCards.map(card => card.id)), latestByThread,
     threadById: new Map(threads.map(thread => [thread.id, thread])) }
   state.canvasCards = graph.cards
@@ -2223,6 +2298,177 @@ function syncCanvasDraft() {
   }
 }
 
+function parseCanvasTags(value) {
+  const tags = [...new Set(value.split(/[,，]/).map(tag => tag.trim()).filter(Boolean))]
+  if (tags.length > 12 || tags.some(tag => tag.length > 24)) throw new Error('最多 12 个标签，每个不超过 24 个字符')
+  return tags
+}
+
+let organizationWriteQueue = Promise.resolve()
+function saveOrganization(input) {
+  const workspaceId = state.workspace?.id
+  if (!workspaceId) return Promise.reject(new Error('请先选择工作区'))
+  state.organizationPending = (state.organizationPending ?? 0) + 1
+  // Capture drag coordinates now; subsequent pointer samples must not change a queued write.
+  const payload = structuredClone(input)
+  if (payload.cards?.some(card => Object.hasOwn(card, 'groupId')) && canvasGraphCache?.workspace === state.workspace) {
+    // Freeze existing implicit memberships: regrouping one turn must not silently move its unselected successors.
+    const updated = new Set(payload.cards.map(card => card.id))
+    for (const card of canvasGraphCache.allById.values()) {
+      if (!updated.has(card.id) && !Object.hasOwn(state.workspace.organization?.cards[card.id] ?? {}, 'groupId')) {
+        payload.cards.push({ id: card.id, groupId: card.groupId ?? null })
+      }
+    }
+  }
+  const task = organizationWriteQueue.then(async () => {
+    const batches = payload.cards?.length ? Array.from({ length: Math.ceil(payload.cards.length / 1000) }, (_, index) =>
+      ({ ...payload, cards: payload.cards.slice(index * 1000, (index + 1) * 1000) })) : [payload]
+    let organization
+    for (const batch of batches) {
+      const body = await api(`/synapse/api/organization/${encodeURIComponent(workspaceId)}`, { method: 'PATCH', body: JSON.stringify(batch) })
+      organization = body.organization
+    }
+    if (state.workspace?.id === workspaceId) {
+      state.workspace.organization = organization
+      if (state.organizationRetry && state.error.startsWith('整理信息未保存')) state.error = ''
+      state.organizationRetry = null
+      invalidateCanvasGraph()
+    }
+    return organization
+  }).catch(error => {
+    const message = `整理信息未保存：${error.message}。可点击“重试保存”`
+    if (state.workspace?.id === workspaceId) {
+      state.organizationRetry = { workspaceId, input: payload }
+      state.error = message
+    }
+    throw new Error(message)
+  }).finally(() => {
+    state.organizationPending--
+    if (!state.organizationPending && !state.dragging && !state.canvasGesture && state.workspace?.id === workspaceId) render()
+  })
+  organizationWriteQueue = task.catch(() => {})
+  return task
+}
+
+function newSessionOrganizationFields(draft) {
+  const groups = state.workspace?.organization?.groups ?? []
+  const tags = [...new Set(Object.values(state.workspace?.organization?.sessions ?? {}).flatMap(item => item.tags ?? [])
+    .concat(Object.values(state.workspace?.organization?.cards ?? {}).flatMap(item => item.tags ?? [])))]
+  return `<div class="draft-organization"><label>标签<input data-draft-tags maxlength="320" value="${escapeHtml(draft.tags ?? '')}" placeholder="可选，多个标签用逗号分隔" list="canvas-known-tags" ${draft.sending ? 'disabled' : ''}></label><datalist id="canvas-known-tags">${tags.map(tag => `<option value="${escapeHtml(tag)}"></option>`).join('')}</datalist>${groups.length ? `<label>分区${styledSelect({ id: 'draft-group', label: '新会话分区', value: draft.groupId ?? '', options: [{ value: '', label: '未分区' }, ...groups.map(group => ({ value: group.id, label: group.title }))], disabled: draft.sending, attributes: 'data-draft-group' })}</label>` : ''}</div>`
+}
+
+function canvasGroupBounds(cards) {
+  const byGroup = new Map()
+  for (const card of cards) {
+    if (!byGroup.has(card.groupId)) byGroup.set(card.groupId, [])
+    byGroup.get(card.groupId).push(card)
+  }
+  return (state.workspace?.organization?.groups ?? []).map(group => {
+    const members = byGroup.get(group.id) ?? []
+    const left = members.length ? Math.min(...members.map(card => card.position.x)) - 28 : group.position.x - 28
+    const top = members.length ? Math.min(...members.map(card => card.position.y)) - 64 : group.position.y - 64
+    const right = members.length ? Math.max(...members.map(card => card.position.x)) + CARD_WIDTH + 28 : left + CARD_WIDTH + 56
+    const bottom = members.length ? Math.max(...members.map(card => card.position.y)) + CARD_HEIGHT + 28 : top + 200
+    return { ...group, left, top, right, bottom, count: members.length }
+  })
+}
+
+function renderCanvasGroups(cards) {
+  return canvasGroupBounds(cards).filter(group => group.count || !state.tagFilter && state.focusedThreadId === null).map((group, index) =>
+    `<section class="canvas-group" data-morph-key="group:${group.id}" data-group-frame="${group.id}" style="left:${group.left}px;top:${group.top}px;width:${group.right - group.left}px;height:${group.bottom - group.top}px;--group-hue:${index % 2 ? 265 : 215}"><header><button type="button" class="canvas-group-title" data-group-drag="${group.id}" title="拖动分区整体移动（含筛选或折叠隐藏的卡片）">⠿ ${escapeHtml(group.title)} <span>· ${group.count} 张卡片</span></button><button type="button" data-action="edit-organization" data-kind="rename" data-group="${group.id}" aria-label="重命名 ${escapeHtml(group.title)}">改名</button><button type="button" data-action="edit-organization" data-kind="delete" data-group="${group.id}" aria-label="删除分区 ${escapeHtml(group.title)}">删除</button></header></section>`).join('')
+}
+
+function syncCanvasGroups() {
+  const layer = document.querySelector('.canvas-groups-layer')
+  if (!layer) return
+  for (const group of canvasGroupBounds(state.canvasCards ?? [])) {
+    const frame = layer.querySelector(`[data-group-frame="${group.id}"]`)
+    if (frame) Object.assign(frame.style, { left: `${group.left}px`, top: `${group.top}px`, width: `${group.right - group.left}px`, height: `${group.bottom - group.top}px` })
+  }
+}
+
+function organizationToolbar() {
+  const count = state.selectedCardIds.size
+  return `<div class="canvas-organization-toolbar canvas-controls canvas-control-group" data-morph-key="organization-toolbar" aria-label="卡片分类操作"><span role="status" aria-live="polite">${count ? `已选 ${count} 张` : '框选卡片后分类'}</span><button type="button" data-action="edit-organization" data-kind="create" ${!count || state.organizationPending ? 'disabled' : ''}>新建分区</button><button type="button" data-action="edit-organization" data-kind="assign" ${!count || !state.workspace?.organization?.groups.length || state.organizationPending ? 'disabled' : ''}>加入分区</button><button type="button" data-action="edit-organization" data-kind="remove" ${!count || state.organizationPending ? 'disabled' : ''}>移出分区</button><button type="button" data-action="edit-organization" data-kind="tags" ${!count || state.organizationPending ? 'disabled' : ''}>标签</button></div>`
+}
+
+function syncOrganizationToolbar() {
+  const toolbar = document.querySelector('[data-morph-key="organization-toolbar"]')
+  if (toolbar) patchElementHtml(toolbar, organizationToolbar())
+}
+
+function organizationFilter() {
+  const tags = [...new Set((canvasGraphCache ? [...canvasGraphCache.allById.values()] : []).flatMap(card => card.tags ?? []))].sort()
+  return styledSelect({ id: 'canvas-tag-filter', label: '筛选标签', value: state.tagFilter ?? '', options: [{ value: '', label: '全部标签' }, ...tags.map(tag => ({ value: tag, label: tag }))], attributes: 'data-tag-filter' })
+}
+
+async function assignCanvasGroup(ids, groupId) {
+  const workspaceId = state.workspace.id
+  const allCards = [...canvasGraphCache.allById.values()]
+  const selected = new Set(ids)
+  const group = state.workspace.organization.groups.find(group => group.id === groupId)
+  if (!group) return saveOrganization({ cards: ids.map(id => ({ id, groupId: null })) })
+  const members = allCards.filter(card => card.groupId === groupId || selected.has(card.id))
+  const existing = members.filter(card => card.groupId === groupId)
+  const origin = existing.length ? { x: Math.min(...existing.map(card => card.position.x)), y: Math.min(...existing.map(card => card.position.y)) } : group.position
+  await saveOrganization({ cards: members.map((card, index) => ({ id: card.id, groupId,
+    position: { x: origin.x + (index % 3) * (CARD_WIDTH + 48), y: origin.y + Math.floor(index / 3) * (CARD_HEIGHT + 64) } })) })
+  // Server positions take precedence over this browser's legacy local coordinates.
+  if (state.workspace?.id !== workspaceId) return
+  render()
+  fitCanvasCards(true)
+}
+
+function openOrganizationDialog(kind, groupId) {
+  if (state.organizationPending) return
+  const workspaceId = state.workspace?.id
+  if (!workspaceId) return
+  const ids = [...state.selectedCardIds]
+  const groups = state.workspace.organization?.groups ?? []
+  const group = groups.find(group => group.id === groupId)
+  if (['rename', 'delete'].includes(kind) && !group) return
+  const titles = { create: '新建分区', assign: '加入分区', remove: '移出分区', tags: '批量编辑标签', rename: '重命名分区', delete: '删除分区' }
+  const dialog = document.createElement('dialog')
+  const createdGroupId = kind === 'create' ? crypto.randomUUID() : null
+  dialog.className = 'organization-dialog'
+  dialog.setAttribute('aria-labelledby', 'organization-dialog-title')
+  const nameField = ['create', 'rename'].includes(kind) ? `<label>分区名称<input name="title" maxlength="80" required value="${escapeHtml(group?.title ?? '')}" autofocus></label>` : ''
+  const groupField = kind === 'assign' ? `<label>目标分区${styledSelect({ id: 'organization-group', label: '目标分区', value: groups[0]?.id, options: groups.map(item => ({ value: item.id, label: item.title })), attributes: 'name="group"' })}</label>` : ''
+  const tagsField = kind === 'tags' ? `<label>标签<input name="tags" maxlength="320" placeholder="多个标签用逗号分隔" required autofocus></label><label>操作${styledSelect({ id: 'organization-tags-mode', label: '标签操作', value: 'add', options: [{ value: 'add', label: '添加标签' }, { value: 'remove', label: '移除标签' }], attributes: 'name="mode"' })}</label>` : ''
+  dialog.innerHTML = `<form><h2 id="organization-dialog-title">${titles[kind]}</h2>${nameField}${groupField}${tagsField}<p>${kind === 'delete' ? `删除“${escapeHtml(group.title)}”的分区框，卡片和对话都会保留。` : kind === 'remove' ? `将 ${ids.length} 张卡片移出分区，保留位置和标签。` : '分区和标签仅用于整理，不改变对话上下文。'}</p><p class="organization-dialog-error" role="alert"></p><footer><button type="button" data-cancel>取消</button><button class="primary" type="submit">${kind === 'delete' ? '删除分区' : '保存'}</button></footer></form>`
+  document.body.append(dialog)
+  syncSelectControls(dialog)
+  dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close())
+  dialog.addEventListener('close', () => { closeSelectMenu({ restoreFocus: false }); dialog.remove() }, { once: true })
+  dialog.querySelector('form').addEventListener('submit', async event => {
+    event.preventDefault()
+    if (state.workspace?.id !== workspaceId) { dialog.close(); return }
+    const data = new FormData(event.target)
+    const submit = dialog.querySelector('[type="submit"]')
+    submit.disabled = true
+    try {
+      if (kind === 'create') {
+        const right = Math.max(0, ...(state.canvasCards ?? []).map(card => card.position.x + CARD_WIDTH))
+        await saveOrganization({ group: { id: createdGroupId, title: data.get('title'), position: { x: right + 120, y: 100 } } })
+        if (state.workspace?.id !== workspaceId) { dialog.close(); return }
+        await assignCanvasGroup(ids, createdGroupId)
+      } else if (kind === 'rename') await saveOrganization({ group: { id: groupId, title: data.get('title') } })
+      else if (kind === 'delete') await saveOrganization({ removeGroup: groupId })
+      else if (kind === 'assign' || kind === 'remove') await assignCanvasGroup(ids, kind === 'remove' ? null : data.get('group'))
+      else if (kind === 'tags') {
+        const tags = parseCanvasTags(data.get('tags'))
+        await saveOrganization({ cards: ids.map(id => {
+          const current = canvasGraphCache.allById.get(id)?.tags ?? []
+          return { id, tags: data.get('mode') === 'remove' ? current.filter(tag => !tags.includes(tag)) : [...new Set([...current, ...tags])] }
+        }) })
+      }
+      dialog.close()
+    } catch (error) { dialog.querySelector('[role="alert"]').textContent = error.message }
+    finally { submit.disabled = false }
+  })
+  dialog.showModal()
+}
+
 function canvasScopeControls(threads) {
   const focused = state.focusedThreadId !== null
   const canFocus = threads.some(thread => thread.id === state.activeId)
@@ -2269,10 +2515,10 @@ function renderCanvas() {
   const inspector = state.inspectorCardId === null ? '' : renderCardInspector(canvasGraphCache.allById.get(state.inspectorCardId))
   const focusedThread = threads.find(thread => thread.id === state.focusedThreadId)
   const focusLabel = focusedThread === undefined ? '' : `<div class="canvas-focus-label" title="${escapeHtml(threadListTitle(focusedThread))}"><strong>聚焦：${escapeHtml(threadListTitle(focusedThread))}</strong><span>含派生分支</span></div>`
-  const focusEmpty = focusedThread !== undefined && cards.length === 0 ? '<div class="canvas-focus-empty">该会话及其分支还没有可显示的对话。</div>' : ''
-  const canvasTopControls = `<div class="canvas-controls canvas-top-controls" data-morph-key="canvas-top-controls">${canvasScopeControls(threads)}
+  const focusEmpty = state.tagFilter && cards.length === 0 ? '<div class="canvas-focus-empty">没有匹配标签的卡片，请切换到“全部标签”。</div>' : focusedThread !== undefined && cards.length === 0 ? '<div class="canvas-focus-empty">该会话及其分支还没有可显示的对话。</div>' : ''
+  const canvasTopControls = `<div class="canvas-controls canvas-top-controls" data-morph-key="canvas-top-controls">${canvasScopeControls(threads)}${organizationFilter()}
     <button type="button" class="canvas-more-button" data-morph-key="canvas-more-menu" data-canvas-menu="more" title="更多画布操作" aria-label="更多画布操作" aria-haspopup="menu" aria-controls="synapse-canvas-more-menu" aria-expanded="${activeCanvasMenu?.kind === 'more'}"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="3" cy="8" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="13" cy="8" r=".8"/></svg></button></div>`
-  return `<section class="canvas-view" data-morph-key="canvas">${canvasTopControls}<div class="canvas-viewport" tabindex="0" role="region" aria-label="会话地图，按问号查看快捷键"><div class="canvas-content" style="transform:translate(${state.canvasCamera.x}px, ${state.canvasCamera.y}px) scale(${state.zoom})"><svg class="connectors" data-morph-key="links:${escapeHtml(state.workspace?.id ?? '')}" data-region-layer></svg><div class="cards-layer" data-morph-key="cards:${escapeHtml(state.workspace?.id ?? '')}" data-region-layer></div></div></div>${focusLabel}${focusEmpty}<div class="region-status" role="status" hidden><i aria-hidden="true"></i><span></span><button type="button" data-action="retry-bodies" hidden>重试</button></div>${canvasBottomControls()}${inspector}</section>`
+  return `<section class="canvas-view" data-morph-key="canvas">${canvasTopControls}${organizationToolbar()}<div class="canvas-viewport" tabindex="0" role="region" aria-label="会话地图，按问号查看快捷键"><div class="canvas-content" style="transform:translate(${state.canvasCamera.x}px, ${state.canvasCamera.y}px) scale(${state.zoom})"><div class="canvas-groups-layer" data-morph-key="canvas-groups">${renderCanvasGroups(cards)}</div><svg class="connectors" data-morph-key="links:${escapeHtml(state.workspace?.id ?? '')}" data-region-layer></svg><div class="cards-layer" data-morph-key="cards:${escapeHtml(state.workspace?.id ?? '')}" data-region-layer></div></div></div>${focusLabel}${focusEmpty}<div class="region-status" role="status" hidden><i aria-hidden="true"></i><span></span><button type="button" data-action="retry-bodies" hidden>重试</button></div>${canvasBottomControls()}${inspector}</section>`
 }
 
 function isProcessMessage(message) {
@@ -2499,7 +2745,7 @@ function render() {
       <nav class="thread-tree">${threads.map(thread => `<button class="tree-row ${thread.id === state.activeId ? 'active' : ''}" data-action="select-thread" data-thread="${thread.id}" style="--thread-color:#374151"><span class="tree-dot"></span><span>${escapeHtml(threadListTitle(thread))}</span>${thread.parentId === null ? '' : '<i>分支</i>'}</button>`).join('') || '<p class="tree-empty">暂未同步会话</p>'}</nav>
       <footer class="sidebar-footer">${settingsButton()}</footer>
     </aside>
-    <header class="topbar" aria-hidden="true"></header><section class="main-stage">${state.error ? `<div class="status-message" role="alert"><span>${escapeHtml(state.error)}</span><button data-action="dismiss-error" aria-label="关闭" title="关闭">×</button></div>` : ''}${canvasTabs}${view}${selectionFollowupButton()}</section>
+    <header class="topbar" aria-hidden="true"></header><section class="main-stage">${state.error ? `<div class="status-message" role="alert"><span>${escapeHtml(state.error)}</span>${state.organizationRetry?.workspaceId === workspace?.id ? '<button data-action="retry-organization">重试保存</button>' : ''}<button data-action="dismiss-error" aria-label="关闭" title="关闭">×</button></div>` : ''}${canvasTabs}${view}${selectionFollowupButton()}</section>
   </main>`)
   syncSelectControls(app)
   syncCanvasMenus()
@@ -2821,23 +3067,29 @@ function setCanvasSelection(ids) {
     element.classList.toggle('selected', state.selectedCardIds.has(element.dataset.cardId))
   }
   if (regionView) regionView.planKey = null
+  syncOrganizationToolbar()
 }
 
 // One owner per pointer gesture; capture only after the threshold so a title
 // click retains its original target. No per-card listeners or polling renders.
-function beginCanvasGesture(event, viewport, card = null, selecting = false) {
+function beginCanvasGesture(event, viewport, card = null, selecting = false, groupId = null) {
   if (activeCanvasGesture !== null) return
   cancelCanvasZoom()
   const owner = card ?? viewport
   const cardId = card?.dataset.cardId
   const original = card === null ? { ...state.canvasCamera }
-    : { x: Number.parseFloat(card.style.left), y: Number.parseFloat(card.style.top) }
+    : groupId ? { x: 0, y: 0 } : { x: Number.parseFloat(card.style.left), y: Number.parseFloat(card.style.top) }
   if (!Number.isFinite(original.x) || !Number.isFinite(original.y)) return
   const selectionBefore = new Set(state.selectedCardIds)
-  const dragCards = card === null ? [] : [...(state.selectedCardIds.has(cardId) ? state.selectedCardIds : [cardId])]
-    .map(id => state.canvasCardsById.get(id)).filter(Boolean)
+  const movingGroup = groupId ? state.workspace.organization.groups.find(group => group.id === groupId) : null
+  const groupOrigin = movingGroup ? { ...movingGroup.position } : null
+  const dragIds = groupId ? [...canvasGraphCache.allById.values()].filter(item => item.groupId === groupId).map(item => item.id)
+    : state.selectedCardIds.has(cardId) ? [...state.selectedCardIds] : [cardId]
+  const dragCards = card === null ? [] : dragIds
+    .map(id => canvasGraphCache?.allById?.get(id) ?? state.canvasCardsById.get(id)).filter(Boolean)
     .map(item => ({ card: item, original: { ...item.position }, element: item.id === cardId ? card
       : app.querySelector(`[data-card-id="${selectorValue(item.id)}"]`) }))
+  const groupBounds = card !== null && !groupId ? canvasGroupBounds(state.canvasCards ?? []) : []
   const bounds = selecting ? viewport.getBoundingClientRect() : null
   const worldPoint = point => ({ x: (point.x - bounds.left - state.canvasCamera.x) / state.zoom,
     y: (point.y - bounds.top - state.canvasCamera.y) / state.zoom })
@@ -2875,6 +3127,8 @@ function beginCanvasGesture(event, viewport, card = null, selecting = false) {
         }
       }
       for (const item of dragCards) refreshCardConnectors(item.card.id)
+      if (movingGroup) movingGroup.position = { x: groupOrigin.x + position.x, y: groupOrigin.y + position.y }
+      syncCanvasGroups()
     }
   }
   const move = next => {
@@ -2910,9 +3164,18 @@ function beginCanvasGesture(event, viewport, card = null, selecting = false) {
             rememberCardPosition(item.card.id, item.card.position, item.card.positionKey ? [item.card.positionKey] : [])
             item.card.positionLocked = true
           }
-          canvasGraphCache?.index.set(item.card)
+          if (state.canvasCardsById.has(item.card.id)) canvasGraphCache?.index.set(item.card)
         }
-        if (!cancelled) persistCardPositions()
+        if (!cancelled) {
+          persistCardPositions()
+          const target = groupBounds.find(group => dragCards.every(({ card }) => {
+            const x = card.position.x + CARD_WIDTH / 2, y = card.position.y + CARD_HEIGHT / 2
+            return x >= group.left && x <= group.right && y >= group.top && y <= group.bottom
+          }))
+          const cards = dragCards.map(({ card }) => ({ id: card.id, position: card.position,
+            ...(!groupId && groupBounds.length ? { groupId: target?.id ?? null } : {}) }))
+          void saveOrganization({ cards, ...(movingGroup ? { group: { id: movingGroup.id, title: movingGroup.title, position: movingGroup.position } } : {}) }).catch(setError)
+        }
         if (regionView) regionView.planKey = null
       }
     }
@@ -3279,12 +3542,19 @@ app.addEventListener('pointerdown', event => {
     || event.isPrimary === false || ![0, 1].includes(event.button) || activeCanvasGesture !== null) return
   const target = event.target
   if (isEditableTarget(target) || target.closest('form')) return
+  const groupHandle = target.closest('[data-group-drag]')
+  if (groupHandle && event.button === 0 && !spacePan && canvasTool !== 'pan' && !state.organizationPending) {
+    event.preventDefault(); viewport.focus({ preventScroll: true })
+    beginCanvasGesture(event, viewport, groupHandle, false, groupHandle.dataset.groupDrag)
+    return
+  }
   const card = target.closest('.thread-card')
   const dragArea = target.closest('[data-drag-card], [data-card-drag-title]')
   const control = target.closest('button, a, select, [role="button"]')
   const pan = event.button === 1 || (event.button === 0 && (spacePan || canvasTool === 'pan'))
   const selecting = event.button === 0 && !pan && card === null && control === null
   if (event.shiftKey && card !== null && !pan) return
+  if (!pan && !selecting && state.organizationPending) return
   if (pan || selecting || dragArea !== null) {
     event.preventDefault()
     viewport.focus({ preventScroll: true })
@@ -3505,6 +3775,11 @@ app.addEventListener('click', async event => {
   }
   const thread = state.workspace?.threads.find(item => item.id === button.dataset.thread)
   try {
+    if (button.dataset.action === 'edit-organization') { openOrganizationDialog(button.dataset.kind, button.dataset.group); return }
+    if (button.dataset.action === 'retry-organization') {
+      if (state.organizationRetry?.workspaceId === state.workspace?.id) await saveOrganization(state.organizationRetry.input)
+      return
+    }
     if (button.dataset.action === 'open-settings') { openSettings(); return }
     if (performCanvasAction(button.dataset.action)) return
     if (button.dataset.action === 'canvas-tool') { setCanvasTool(button.dataset.canvasTool); return }
@@ -3614,6 +3889,10 @@ app.addEventListener('click', async event => {
 })
 
 app.addEventListener('change', event => {
+  if (event.target.matches('[data-draft-group]') && state.draft) { state.draft.groupId = event.target.value; return }
+  if (event.target.matches('[data-tag-filter]')) {
+    state.tagFilter = event.target.value; invalidateCanvasGraph(); render(); return
+  }
   const quickPhrase = event.target instanceof Element ? event.target.closest('[data-quick-phrase-index]') : null
   if (quickPhrase instanceof HTMLInputElement) {
     updateQuickPhrase(Number(quickPhrase.dataset.quickPhraseIndex), quickPhrase.value)
@@ -3638,7 +3917,7 @@ app.addEventListener('change', event => {
     }).catch(setError)
   } else if (choice !== undefined) { state.selectedDshWorkspaceId = null; void openWorkspace(choice.id).catch(setError) }
 })
-app.addEventListener('input', event => { const input = event.target; if (input instanceof HTMLTextAreaElement && input.closest('[data-draft]') && state.draft !== null) state.draft.text = input.value })
+app.addEventListener('input', event => { const input = event.target; if (input instanceof HTMLInputElement && input.matches('[data-draft-tags]') && state.draft) state.draft.tags = input.value; if (input instanceof HTMLTextAreaElement && input.closest('[data-draft]') && state.draft !== null) state.draft.text = input.value })
 app.addEventListener('submit', event => {
   const form = event.target
   if (!(form instanceof HTMLFormElement)) return

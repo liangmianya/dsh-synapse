@@ -709,3 +709,33 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
 }
 .canvas-controls .canvas-more-button { height: 36px; min-width: 36px; border: 1px solid var(--select-border); border-radius: 9px; background: var(--select-surface); }
 .canvas-controls .canvas-more-button:hover, .canvas-controls .canvas-more-button[aria-expanded="true"] { background: var(--select-hover); }
+
+/* Classification frames sit behind cards; only their controls capture input. */
+.canvas-groups-layer { position: absolute; inset: 0; pointer-events: none; }
+.canvas-group { position: absolute; border: 1px solid hsl(var(--group-hue) 80% 74%); border-radius: 18px; background: hsl(var(--group-hue) 90% 60% / .07); }
+.canvas-group header { display: flex; align-items: center; gap: 8px; height: 44px; padding: 4px 12px; pointer-events: auto; }
+.canvas-group header button { border: 0; background: transparent; color: #475569; padding: 4px 8px; }
+.canvas-group .canvas-group-title { flex: 1; min-width: 0; text-align: left; font-weight: 600; cursor: grab; touch-action: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-group-title span { font-weight: 400; font-size: 12px; }
+.cards-layer { pointer-events: none; }
+.cards-layer > .thread-card { pointer-events: auto; }
+.canvas-tag { display: inline-block; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 10px; padding: 1px 6px; background: #e8f0ff; color: #2463cf; font-size: 11px; }
+.thread-meta:has(.canvas-tag) { flex-wrap: wrap; max-height: 58px; overflow: hidden; }
+.canvas-organization-toolbar { position: absolute; z-index: 6; top: 16px; left: 16px; max-width: calc(100% - 32px); flex-wrap: wrap; gap: 4px; }
+.canvas-organization-toolbar > span { padding: 0 8px; font-size: 12px; color: #64748b; }
+.canvas-view:has(.canvas-organization-toolbar) .canvas-top-controls { top: 68px; }
+.organization-dialog { width: min(420px, calc(100vw - 32px)); border: 1px solid #d8e0e8; border-radius: 14px; padding: 24px; color: #1f2937; background: #fff; box-shadow: 0 20px 60px #0003; }
+.organization-dialog::backdrop { background: #0004; }
+.organization-dialog h2 { margin: 0 0 20px; font-size: 18px; }
+.organization-dialog label, .draft-organization label { display: grid; gap: 6px; margin-bottom: 12px; font-size: 13px; }
+.organization-dialog input, .draft-organization input { width: 100%; min-width: 0; border: 1px solid #d8e0e8; border-radius: 6px; padding: 8px; background: transparent; color: inherit; }
+.organization-dialog p { font-size: 13px; color: #64748b; }
+.organization-dialog .organization-dialog-error { color: #dc2626; }
+.organization-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.draft-organization { padding: 0 12px; }
+.draft-organization label { margin-bottom: 6px; }
+.first-session-card:has(.draft-organization) { height: 410px; }
+[data-theme="dark"] .canvas-group { border-color: hsl(var(--group-hue) 55% 47%); background: hsl(var(--group-hue) 70% 55% / .1); }
+[data-theme="dark"] .canvas-group header button { color: #cbd5e1; }
+[data-theme="dark"] .canvas-tag { background: #243552; color: #a9c7ff; }
+[data-theme="dark"] .organization-dialog { background: #1b1c1f; color: #e2e8f0; border-color: #3a3f47; }
