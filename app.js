@@ -105,7 +105,7 @@ const MAP_FACE_TEXT = 2400
 const OVERVIEW_ZOOM = .55
 const DETAIL_PAGE_MESSAGES = 40
 const state = {
-  summaries: [], workspace: null, activeId: null, selectedCardId: null, mode: 'canvas', zoom: 1, currentDsh: null, sidebarCollapsed: false, hostToggleVisible: true,
+  summaries: [], workspace: null, activeId: null, selectedCardId: null, selectedCardIds: new Set(), mode: 'canvas', zoom: 1, currentDsh: null, sidebarCollapsed: false, hostToggleVisible: true,
   focusedThreadId: null, canvasFocusRevision: 0,
   dshWorkspaces: [], selectedDshWorkspaceId: null,
   historyBySession: new Map(), historyRequests: new Map(), pendingReplies: new Map(), pendingRpc: new Map(), liveReplies: new Map(),
@@ -196,7 +196,7 @@ function pruneWorkspaceCaches() {
   reconcileCanvasFocus(threads, switched)
   const removed = switched || [...cacheThreadIds].some(id => !ids.has(id))
   const belongs = key => ids.has(key.slice(0, key.indexOf(':')))
-  if (switched) clearViewCaches()
+  if (switched) { state.selectedCardIds.clear(); clearViewCaches() }
   else bodyLoader.retainThreads(ids)
   if (removed) {
     markdownCache.clear()
@@ -261,7 +261,6 @@ function persistQuickPhrases() {
 function rememberCardPosition(cardId, position, aliases = []) {
   state.cardPositions.set(cardId, { x: Math.round(position.x), y: Math.round(position.y) })
   for (const alias of aliases) state.cardPositions.set(alias, { x: Math.round(position.x), y: Math.round(position.y) })
-  persistCardPositions()
 }
 
 function resetCardPositions() {
@@ -553,6 +552,7 @@ function openNewSession() {
   setCanvasFocus(null)
   state.mode = 'canvas'
   state.activeId = null
+  state.selectedCardIds.clear()
   state.selectedCardId = null
   state.inspectorCardId = null
   state.inspectorOpening = false
@@ -1277,7 +1277,7 @@ function canvasConnectors(cards) {
 
 function conversationCard(card, graph, overview = false) {
   if (!overview) card = hydratedCard(card)
-  const selected = card.id === state.selectedCardId ? 'selected' : ''
+  const selected = state.selectedCardIds.has(card.id) || card.id === state.selectedCardId ? 'selected' : ''
   const source = card.parentId === null ? 'DSH 会话' : card.turnIndex === 0 ? 'DSH 分支' : '追问'
   const continueButton = card.canContinue === true
     ? `<button class="graph-continue-button" data-action="open-continue" data-thread="${card.dshThreadId}" data-card="${escapeHtml(card.id)}" aria-label="添加追问" title="添加追问"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></button>`
@@ -1577,7 +1577,7 @@ function canvasMenuOptions(kind) {
   if (kind === 'zoom') return [
     { action: 'zoom-reset', label: '恢复 100%', shortcut: '0' },
     { action: 'fit-canvas', label: '适配当前范围', shortcut: 'Shift + 1', disabled: (state.canvasCards?.length ?? 0) === 0 },
-    { action: 'fit-selected', label: '适配选中卡片', shortcut: 'Shift + 2', disabled: !state.canvasCardsById?.has(state.selectedCardId) },
+    { action: 'fit-selected', label: '适配选中卡片', shortcut: 'Shift + 2', disabled: !state.selectedCardIds.size && !state.canvasCardsById?.has(state.selectedCardId) },
   ]
   return []
 }
@@ -2016,6 +2016,7 @@ function ensureCanvasGraph(threads) {
     threadById: new Map(threads.map(thread => [thread.id, thread])) }
   state.canvasCards = graph.cards
   state.canvasCardsById = new Map(graph.cards.map(card => [card.id, card]))
+  for (const id of state.selectedCardIds) if (!state.canvasCardsById.has(id)) state.selectedCardIds.delete(id)
   state.canvasGraph = graph
 }
 
@@ -2054,7 +2055,7 @@ function planCanvasRegion() {
   const bounds = canvasWorldBounds()
   const layer = document.querySelector('.cards-layer')
   if (!bounds || !(layer instanceof HTMLElement) || !canvasGraphCache) return
-  const planKey = [canvasGraphCache.revision, state.zoom < OVERVIEW_ZOOM, state.selectedCardId, state.activeId,
+  const planKey = [canvasGraphCache.revision, state.zoom < OVERVIEW_ZOOM, state.selectedCardId, [...state.selectedCardIds].join(','), state.activeId,
     state.inspectorCardId, state.canvasGesture, state.draft?.kind, state.draft?.anchorId,
     ...['left', 'right', 'top', 'bottom'].map(side => Math.floor(bounds[side] / 128))].join('|')
   if (regionView?.planKey === planKey && regionDirtyCards.size === 0) {
@@ -2094,7 +2095,7 @@ function planCanvasRegion() {
   }
   for (const card of wanted) {
     const element = regionElements.get(card.id)
-    const stamp = `${canvasGraphCache.revision}:${overview}:${card.id === state.selectedCardId}`
+    const stamp = `${canvasGraphCache.revision}:${overview}:${state.selectedCardIds.has(card.id) || card.id === state.selectedCardId}`
     if (!element || element.dataset.regionStamp !== stamp || regionDirtyCards.has(card.id)) regionView.queue.push(card.id)
   }
   if (!overview && !state.canvasGesture) {
@@ -2142,7 +2143,7 @@ function mountRegionBatch(generation) {
       element = template.content.firstElementChild
       layer.appendChild(element)
     }
-    element.dataset.regionStamp = `${canvasGraphCache.revision}:${regionView.overview}:${card.id === state.selectedCardId}`
+    element.dataset.regionStamp = `${canvasGraphCache.revision}:${regionView.overview}:${state.selectedCardIds.has(card.id) || card.id === state.selectedCardId}`
     regionElements.set(id, element)
     state.mountedCardIds.add(id)
     regionDirtyCards.delete(id)
@@ -2813,17 +2814,35 @@ function setCanvasTool(tool) {
   syncCanvasInteraction()
 }
 
+function setCanvasSelection(ids) {
+  state.selectedCardIds = new Set(ids)
+  state.selectedCardId = null
+  for (const element of app.querySelectorAll('.thread-card[data-card-id]')) {
+    element.classList.toggle('selected', state.selectedCardIds.has(element.dataset.cardId))
+  }
+  if (regionView) regionView.planKey = null
+}
+
 // One owner per pointer gesture; capture only after the threshold so a title
 // click retains its original target. No per-card listeners or polling renders.
-function beginCanvasGesture(event, viewport, card = null) {
+function beginCanvasGesture(event, viewport, card = null, selecting = false) {
   if (activeCanvasGesture !== null) return
   cancelCanvasZoom()
   const owner = card ?? viewport
   const cardId = card?.dataset.cardId
-  const dataCard = cardId === undefined ? undefined : state.canvasCardsById?.get(cardId)
   const original = card === null ? { ...state.canvasCamera }
     : { x: Number.parseFloat(card.style.left), y: Number.parseFloat(card.style.top) }
   if (!Number.isFinite(original.x) || !Number.isFinite(original.y)) return
+  const selectionBefore = new Set(state.selectedCardIds)
+  const dragCards = card === null ? [] : [...(state.selectedCardIds.has(cardId) ? state.selectedCardIds : [cardId])]
+    .map(id => state.canvasCardsById.get(id)).filter(Boolean)
+    .map(item => ({ card: item, original: { ...item.position }, element: item.id === cardId ? card
+      : app.querySelector(`[data-card-id="${selectorValue(item.id)}"]`) }))
+  const bounds = selecting ? viewport.getBoundingClientRect() : null
+  const worldPoint = point => ({ x: (point.x - bounds.left - state.canvasCamera.x) / state.zoom,
+    y: (point.y - bounds.top - state.canvasCamera.y) / state.zoom })
+  const marquee = selecting ? document.createElement('div') : null
+  if (marquee) { marquee.className = 'canvas-selection-box'; marquee.setAttribute('aria-hidden', 'true'); viewport.append(marquee) }
   const origin = { x: event.clientX, y: event.clientY, zoom: state.zoom }
   let position = original
   let moved = false
@@ -2833,15 +2852,29 @@ function beginCanvasGesture(event, viewport, card = null) {
   state.canvasGesture = card === null
   const apply = () => {
     frame = 0
-    if (card === null) {
+    if (selecting) {
+      const start = worldPoint(origin), end = worldPoint(position)
+      const rectangle = { left: Math.min(start.x, end.x), right: Math.max(start.x, end.x),
+        top: Math.min(start.y, end.y), bottom: Math.max(start.y, end.y) }
+      Object.assign(marquee.style, { left: `${Math.min(origin.x, position.x) - bounds.left}px`,
+        top: `${Math.min(origin.y, position.y) - bounds.top}px`, width: `${Math.abs(position.x - origin.x)}px`,
+        height: `${Math.abs(position.y - origin.y)}px` })
+      const ids = event.shiftKey ? new Set(selectionBefore) : new Set()
+      for (const item of state.canvasCardsById.values()) if (cardIntersects(item, rectangle)) ids.add(item.id)
+      setCanvasSelection(ids)
+    } else if (card === null) {
       state.canvasCamera = position
       applyCanvasTransform()
       syncCanvasViewport()
     } else {
-      if (dataCard !== undefined) dataCard.position = { ...position }
-      card.style.left = `${position.x}px`
-      card.style.top = `${position.y}px`
-      refreshCardConnectors(cardId)
+      for (const item of dragCards) {
+        item.card.position = { x: item.original.x + position.x - original.x, y: item.original.y + position.y - original.y }
+        if (item.element) {
+          item.element.style.left = `${item.card.position.x}px`
+          item.element.style.top = `${item.card.position.y}px`
+        }
+      }
+      for (const item of dragCards) refreshCardConnectors(item.card.id)
     }
   }
   const move = next => {
@@ -2853,10 +2886,10 @@ function beginCanvasGesture(event, viewport, card = null) {
       moved = true
       suppressCanvasClick = true
       if (next.type !== 'pointerup') owner.setPointerCapture(event.pointerId)
-      viewport.classList.add(card === null ? 'is-panning' : 'is-card-dragging')
+      viewport.classList.add(selecting ? 'is-selecting' : card === null ? 'is-panning' : 'is-card-dragging')
     }
     const scale = card === null ? 1 : origin.zoom
-    position = { x: original.x + dx / scale, y: original.y + dy / scale }
+    position = selecting ? { x: next.clientX, y: next.clientY } : { x: original.x + dx / scale, y: original.y + dy / scale }
     if (frame === 0) frame = window.requestAnimationFrame(apply)
   }
   const stop = (cancelled = false) => {
@@ -2869,20 +2902,27 @@ function beginCanvasGesture(event, viewport, card = null) {
     owner.removeEventListener('lostpointercapture', lost)
     if (frame !== 0) window.cancelAnimationFrame(frame)
     if (moved) {
-      if (cancelled) position = original
+      if (cancelled) position = selecting ? origin : original
       apply()
       if (card !== null) {
-        if (!cancelled) {
-          const aliases = card.dataset.positionKey === undefined ? [] : [card.dataset.positionKey]
-          rememberCardPosition(cardId, position, aliases)
-          if (dataCard !== undefined) dataCard.positionLocked = true
+        for (const item of dragCards) {
+          if (!cancelled) {
+            rememberCardPosition(item.card.id, item.card.position, item.card.positionKey ? [item.card.positionKey] : [])
+            item.card.positionLocked = true
+          }
+          canvasGraphCache?.index.set(item.card)
         }
-        if (dataCard !== undefined) canvasGraphCache?.index.set(dataCard)
+        if (!cancelled) persistCardPositions()
         if (regionView) regionView.planKey = null
       }
     }
+    if (selecting) {
+      if (cancelled) setCanvasSelection(selectionBefore)
+      else if (!moved && !event.shiftKey) setCanvasSelection([])
+      marquee.remove()
+    }
     if (owner.hasPointerCapture(event.pointerId)) owner.releasePointerCapture(event.pointerId)
-    viewport.classList.remove('is-panning', 'is-card-dragging')
+    viewport.classList.remove('is-panning', 'is-card-dragging', 'is-selecting')
     activeCanvasGesture = null
     state.dragging = false
     state.canvasGesture = false
@@ -3069,6 +3109,7 @@ function setCanvasFocus(threadId) {
   state.focusedThreadId = threadId
   state.canvasFocusRevision++
   state.canvasNeedsCenter = false
+  state.selectedCardIds.clear()
   state.selectedCardId = null
   state.inspectorCardId = null
   state.inspectorOpening = false
@@ -3129,7 +3170,7 @@ function focusActiveCard({ preferSelection = false } = {}) {
 function fitCanvasCards(selectedOnly = false) {
   const viewport = document.querySelector('.canvas-viewport')
   if (!(viewport instanceof HTMLElement)) return
-  const cards = selectedOnly ? (state.canvasCards ?? []).filter(card => card.id === state.selectedCardId) : state.canvasCards ?? []
+  const cards = selectedOnly ? (state.canvasCards ?? []).filter(card => state.selectedCardIds.has(card.id) || card.id === state.selectedCardId) : state.canvasCards ?? []
   if (cards.length === 0) return
   // Read all cards in the current scope, including virtualized offscreen ones.
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
@@ -3160,7 +3201,8 @@ function openShortcutHelp() {
   const rows = [
     ['V / H', '选择阅读 / 持续平移模式'],
     ['Space + 左键拖动', '临时平移画布'],
-    ['中键拖动 / 空白处拖动', '平移画布'],
+    ['中键拖动', '平移画布'],
+    ['空白处左键拖动 / Shift + 点击', '框选卡片 / 增减选择'],
     ['滚轮 / Shift + 滚轮', '纵向 / 横向平移（默认）'],
     ['Ctrl / ⌘ + 滚轮', '以鼠标位置缩放；触控板捏合也可缩放'],
     ['标题拖动 / 标题双击', '移动卡片 / 打开完整会话'],
@@ -3241,11 +3283,13 @@ app.addEventListener('pointerdown', event => {
   const dragArea = target.closest('[data-drag-card], [data-card-drag-title]')
   const control = target.closest('button, a, select, [role="button"]')
   const pan = event.button === 1 || (event.button === 0 && (spacePan || canvasTool === 'pan'))
-    || (event.button === 0 && card === null && control === null)
-  if (pan || dragArea !== null) {
+  const selecting = event.button === 0 && !pan && card === null && control === null
+  if (event.shiftKey && card !== null && !pan) return
+  if (pan || selecting || dragArea !== null) {
     event.preventDefault()
     viewport.focus({ preventScroll: true })
-    beginCanvasGesture(event, viewport, pan ? null : card)
+    if (!pan && card !== null && !state.selectedCardIds.has(card.dataset.cardId)) setCanvasSelection([card.dataset.cardId])
+    beginCanvasGesture(event, viewport, pan || selecting ? null : card, selecting)
   } else if (control === null) viewport.focus({ preventScroll: true })
 })
 
@@ -3319,6 +3363,7 @@ function handleMapEscape() {
     document.querySelector('.canvas-viewport')?.focus({ preventScroll: true })
     return true
   }
+  if (state.selectedCardIds.size) { setCanvasSelection([]); return true }
   return false
 }
 
@@ -3416,7 +3461,8 @@ app.addEventListener('click', async event => {
     const card = event.target instanceof Element ? event.target.closest('.thread-card[data-thread]:not(.draft-card)') : null
     if (!(card instanceof HTMLElement)) {
       const viewport = canvasViewport(event.target)
-      if (viewport instanceof HTMLElement && state.mode === 'canvas' && event.detail <= 1) {
+      if (viewport instanceof HTMLElement && state.mode === 'canvas' && event.detail <= 1 && !event.shiftKey) {
+        state.selectedCardIds.clear()
         state.selectedCardId = null
         state.inspectorCardId = null
         state.inspectorOpening = false
@@ -3434,6 +3480,15 @@ app.addEventListener('click', async event => {
     if (thread === undefined) return
     const cardId = card.dataset.cardId
     if (cardId === undefined) return
+    if (event.shiftKey) {
+      const ids = new Set(state.selectedCardIds)
+      if (ids.has(cardId)) ids.delete(cardId)
+      else ids.add(cardId)
+      setCanvasSelection(ids)
+      syncCanvasViewport({ immediate: true })
+      return
+    }
+    setCanvasSelection([cardId])
     state.activeId = thread.id
     state.selectedCardId = cardId
     openCardInspector(cardId)
@@ -3493,6 +3548,7 @@ app.addEventListener('click', async event => {
       if (state.focusedThreadId !== null && state.draft !== null) return setError('请先完成或取消正在编辑的追问或分支')
       state.mapCardSessionSwitches.clear()
       state.activeId = thread.id
+      state.selectedCardIds.clear()
       state.selectedCardId = null
       state.inspectorCardId = null
       state.inspectorOpening = false
@@ -3660,6 +3716,7 @@ window.addEventListener('message', event => {
       const preserveSelectedCard = state.activeId === thread.id
       state.activeId = thread.id
       if (!preserveSelectedCard) {
+        state.selectedCardIds.clear()
         state.selectedCardId = null
         state.inspectorCardId = null
         state.inspectorOpening = false

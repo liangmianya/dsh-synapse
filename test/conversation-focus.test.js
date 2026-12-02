@@ -44,7 +44,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
     Element, HTMLElement,
     CARD_WIDTH: 310, CARD_HEIGHT: 276, CARD_GAP_Y: 42, CAMERA_INSET_X: 56, CAMERA_INSET_Y: 56,
     state: {
-      workspace: { id: 'workspace-a', threads }, activeId: 'root', selectedCardId: null,
+      workspace: { id: 'workspace-a', threads }, activeId: 'root', selectedCardId: null, selectedCardIds: new Set(),
       focusedThreadId: null, canvasFocusRevision: 0,
       currentDsh: { id: 'session-root' }, mode: 'canvas', zoom: .4, canvasCamera: { x: -720, y: 125 },
       canvasViewInitialized: true, canvasNeedsCenter: false, draft: null, error: '',
@@ -61,7 +61,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
       requestAnimationFrame: callback => { frames.push(callback); return frames.length },
       clearTimeout() {}, setTimeout() {},
     },
-    app: { addEventListener: (type, listener) => appListeners.set(type, listener) },
+    app: { querySelectorAll: () => [], addEventListener: (type, listener) => appListeners.set(type, listener) },
     messagesFor: value => value.messages,
     escapeHtml: value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char])),
     threadListTitle: value => value.title,
@@ -98,6 +98,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
     snippet('let canvasGraphRevision =', 'function canvasWorldBounds('),
     snippet('function canvasScopeControls(', 'function isProcessMessage('),
     snippet('function performCanvasAction(', 'function openCanvasMenu('),
+    snippet('function setCanvasSelection(', '// One owner per pointer gesture;'),
     snippet('function setCanvasFocus(', 'let selectionFollowup ='),
     snippet('function pruneWorkspaceCaches(', 'function pauseMapBodies('),
     snippet('function hydrateBodies()', 'function refreshLoadedBodies('),
@@ -113,7 +114,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
     render: () => context.render(),
     drainFrames() { while (frames.length) frames.shift()() },
     click: (action, fields = {}) => appListeners.get('click')({ target: new HTMLElement({ action, ...fields }), detail: 1 }),
-    clickCard: card => appListeners.get('click')({ target: new HTMLElement({ thread: card.dshThreadId, cardId: card.id }), detail: 1 }),
+    clickCard: (card, fields = {}) => appListeners.get('click')({ target: new HTMLElement({ thread: card.dshThreadId, cardId: card.id }), detail: 1, ...fields }),
     async navigate(sessionId, fields = {}) {
       hostListeners.get('message')({ origin: 'http://local', data: { source: 'dsh-synapse', type: 'synapse:current-session', session: { id: sessionId, ...fields } } })
       await Promise.resolve()
@@ -375,4 +376,24 @@ test('body hydration collects the focused region and prefetch with a separate vi
   assert.ok(request.wanted.every(entry => entry.threadId !== 'other'))
   assert.ok(request.wanted.some(entry => entry.priority === 2))
   assert.equal(request.key, 'canvas:root:')
+})
+
+
+test('Shift clicks toggle selection without opening a different session; fit covers the whole selection', async () => {
+  const h = harness()
+  const cards = h.state.canvasCards.slice(0, 2)
+  await h.clickCard(cards[0], { shiftKey: true })
+  await h.clickCard(cards[1], { shiftKey: true })
+  assert.deepEqual([...h.state.selectedCardIds], plain(cards.map(card => card.id)))
+  assert.equal(h.posts.length, 0)
+  assert.equal(h.state.inspectorCardId, null)
+  h.context.fitCanvasCards(true)
+  for (const card of cards) {
+    const x = h.state.canvasCamera.x + card.position.x * h.state.zoom
+    const y = h.state.canvasCamera.y + card.position.y * h.state.zoom
+    assert.ok(x >= 48 - 1e-9 && x + 310 * h.state.zoom <= 952 + 1e-9)
+    assert.ok(y >= 48 - 1e-9 && y + 276 * h.state.zoom <= 652 + 1e-9)
+  }
+  await h.clickCard(cards[0], { shiftKey: true })
+  assert.deepEqual([...h.state.selectedCardIds], [cards[1].id])
 })

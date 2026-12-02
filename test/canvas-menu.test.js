@@ -69,7 +69,7 @@ function harness(kind = 'zoom') {
     document, window, Element, HTMLButtonElement, AbortController,
     escapeHtml: value => String(value),
     state: { mode: 'canvas', zoom: .6, workspace: { id: 'a' }, focusedThreadId: null,
-      selectedCardId: null, canvasCards: [{ id: 'card-a' }], canvasCardsById: new Map([['card-a', {}]]) },
+      selectedCardId: null, selectedCardIds: new Set(), canvasCards: [{ id: 'card-a' }], canvasCardsById: new Map([['card-a', {}]]) },
     closeSelectMenu() {},
     zoomCanvasAtCenter: delta => calls.push(['zoom', delta]),
     fitCanvasCards: selected => calls.push(['fit', Boolean(selected)]),
