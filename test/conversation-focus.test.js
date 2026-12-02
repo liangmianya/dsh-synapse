@@ -93,6 +93,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
     cacheSource,
     snippet('function rememberCardPosition(', 'function resetCardPositions('),
     snippet('function resetCanvasCamera(', 'async function api('),
+    snippet('async function archiveThread(', 'function focusDraftInput('),
     snippet('function visibleThreads(', 'function persistedMessagesFor('),
     snippet('function sessionSignature(', 'function workspaceChoices('),
     snippet('function overlapsCard(', 'function canvasConnectors('),
@@ -118,7 +119,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
     click: (action, fields = {}) => appListeners.get('click')({ target: new HTMLElement({ action, ...fields }), detail: 1 }),
     clickCard: (card, fields = {}) => appListeners.get('click')({ target: new HTMLElement({ thread: card.dshThreadId, cardId: card.id }), detail: 1, ...fields }),
     async navigate(sessionId, fields = {}) {
-      hostListeners.get('message')({ origin: 'http://local', data: { source: 'dsh-synapse', type: 'synapse:current-session', session: { id: sessionId, ...fields } } })
+      hostListeners.get('message')({ origin: 'http://local', data: { source: 'dsh-synapse', type: 'synapse:current-session', session: sessionId === null ? null : { id: sessionId, ...fields } } })
       await Promise.resolve()
     },
   }
@@ -409,4 +410,52 @@ test('adding a fork keeps every displayed card and the camera fixed', () => {
   h.render()
   for (const card of h.state.canvasCards) if (before.has(card.id)) assert.deepEqual(plain(card.position), before.get(card.id))
   assert.deepEqual(plain(h.state.canvasCamera), camera)
+})
+
+
+test('archiving the current session preserves other branches and the viewport before or after acknowledgement, including null navigation', async () => {
+  for (const timing of ['before', 'after', 'via-null']) {
+    const h = harness()
+    h.state.currentDsh = { id: 'session-child' }
+    h.state.activeId = 'child'
+    const camera = plain(h.state.canvasCamera), zoom = h.state.zoom
+    const before = new Map(h.state.canvasCards.map(card => [card.id, plain(card.position)]))
+    let confirmation
+    h.context.window.confirm = text => { confirmation = text; return true }
+    h.context.refreshSummaries = async () => {}
+    h.context.dshRpc = async (type, input) => {
+      assert.equal(type, 'synapse:archive-session')
+      assert.equal(input.sessionId, 'session-child')
+      if (timing === 'before') await h.navigate('session-root')
+      if (timing === 'via-null') await h.navigate(null)
+    }
+    await h.context.archiveThread(h.state.workspace.threads.find(thread => thread.id === 'child'))
+    if (timing !== 'before') await h.navigate('session-root')
+    h.drainFrames()
+    assert.match(confirmation, /归档整个会话/)
+    assert.match(confirmation, /所有轮次/)
+    assert.equal(h.state.archivedSessionIds.has('session-child'), true)
+    assert.ok(!ids(h).includes('child'))
+    assert.ok(ids(h).includes('grandchild'))
+    for (const card of h.state.canvasCards) assert.deepEqual(plain(card.position), before.get(card.id))
+    assert.deepEqual(plain(h.state.canvasCamera), camera, timing)
+    assert.equal(h.state.zoom, zoom)
+    assert.equal(h.state.archiveNavigation, null)
+  }
+})
+
+test('failed or non-current archives do not suppress later explicit navigation', async () => {
+  for (const fail of [true, false]) {
+    const h = harness()
+    const target = fail ? 'root' : 'child'
+    h.context.window.confirm = () => true
+    h.context.refreshSummaries = async () => {}
+    h.context.dshRpc = async () => { if (fail) throw new Error('offline') }
+    await h.context.archiveThread(h.state.workspace.threads.find(thread => thread.id === target))
+    assert.equal(h.state.archiveNavigation ?? null, null)
+    const camera = plain(h.state.canvasCamera)
+    await h.navigate('session-other')
+    h.drainFrames()
+    assert.notDeepEqual(plain(h.state.canvasCamera), camera)
+  }
 })

@@ -112,7 +112,7 @@ const state = {
   // Message bodies are not part of the workspace payload; they are fetched per
   // screenful and cached here (issue #42).
   bodyFailures: new Set(), mapVisible: window.parent === window,
-  archivedSessionIds: new Set(),
+  archivedSessionIds: new Set(), archiveNavigation: null,
   draft: null, error: '', workspaceLoad: 0, workspaceLoadOwner: null, workspaceLoadBusy: false, workspaceFingerprint: null, workspaceSummariesSignature: null, workspaceDshSignature: null, workspacesSignature: null, branchAnchors: new Map(savedBranchAnchors), cardPositions: new Map(savedCardPositions), collapsedCardIds: new Set(savedCollapsedCards), quickPhrases: savedQuickPhrases, quickPhraseEditorOpen: false,
   dragging: false, canvasGesture: false, canvasRefreshAfter: 0, canvasViewInitialized: false, canvasCamera: { x: 0, y: 0 }, mapCardSessionSwitches: new Set(),
   expandedMessageIds: new Set(),
@@ -196,7 +196,7 @@ function pruneWorkspaceCaches() {
   reconcileCanvasFocus(threads, switched)
   const removed = switched || [...cacheThreadIds].some(id => !ids.has(id))
   const belongs = key => ids.has(key.slice(0, key.indexOf(':')))
-  if (switched) { state.tagFilter = ''; state.selectedCardIds.clear(); clearViewCaches() }
+  if (switched) { state.archiveNavigation = null; state.tagFilter = ''; state.selectedCardIds.clear(); clearViewCaches() }
   else bodyLoader.retainThreads(ids)
   if (removed) {
     markdownCache.clear()
@@ -587,16 +587,19 @@ async function archiveThread(thread) {
   // share one archive set (issue #21 / #19). Keeping a second local delete is
   // what made the map claim "archived" while DSH still listed the session.
   if (thread.dshSessionId !== null) {
-    if (!window.confirm(`在 DSH 中归档「${thread.title}」及其分支？DSH 侧会话也会被归档。`)) return
+    const turns = messagesFor(thread, false).filter(message => message.kind === 'user').length
+    if (!window.confirm(`归档整个会话「${thread.title}」（共 ${turns} 轮）？\n这不是只归档当前卡片：该会话的所有轮次都会从地图隐藏，并同步归档到 DSH。`)) return
+    if (state.currentDsh?.id === thread.dshSessionId) state.archiveNavigation = { sessionId: thread.dshSessionId, workspaceId: state.workspace?.id }
     try {
       await dshRpc('synapse:archive-session', { sessionId: thread.dshSessionId })
     } catch (error) {
+      if (state.archiveNavigation?.sessionId === thread.dshSessionId) state.archiveNavigation = null
       setError(error instanceof Error ? error.message : '归档失败')
       return
     }
     state.archivedSessionIds.add(thread.dshSessionId)
     pruneWorkspaceCaches()
-    state.activeId = state.activeId === thread.id ? (state.workspace?.threads.find(item => item.id !== thread.id)?.id ?? null) : state.activeId
+    state.activeId = state.activeId === thread.id ? (visibleThreads(state.workspace?.threads ?? [])[0]?.id ?? null) : state.activeId
     if (state.inspectorCardId !== null && state.canvasCardsById?.get(state.inspectorCardId)?.dshThreadId === thread.id) state.inspectorCardId = null
     render()
     await refreshSummaries()
@@ -1371,7 +1374,7 @@ function conversationCard(card, graph, overview = false) {
     <div class="thread-card-head" data-card-drag-title><span class="topic-dot"></span><button class="thread-title" data-action="select-card" data-thread="${card.dshThreadId}" data-card="${escapeHtml(card.id)}" title="单击阅读 · 拖动移动 · 双击查看完整会话：${escapeHtml(question)}">${escapeHtml(question)}</button></div>
     <div class="thread-meta"><span>${source}</span><span>第 ${card.turnIndex + 1} 轮</span>${card.error === null ? '' : '<span class="card-error-status">失败</span>'}${card.processCount > 0 ? `<span class="card-process-count">工具 ${card.processCount}</span>` : ''}${(card.tags ?? []).map(tag => `<span class="canvas-tag">${escapeHtml(tag)}</span>`).join('')}</div>
     <div class="thread-answer">${faceAnswer}${card.error === null ? '' : `<p class="thread-answer-error">本轮失败：${escapeHtml(String(card.error.text ?? '').slice(0, 300))}</p>`}</div>
-    <footer><button data-action="show-thread" data-thread="${card.dshThreadId}" data-card="${escapeHtml(card.id)}" title="查看完整会话" aria-label="查看完整会话"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 8.5 8 2.5l6 6V13.5a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5Z"/><path d="M6.2 14v-3.6a1.8 1.8 0 0 1 3.6 0V14" /></svg>详情</button><button data-action="open-dsh" data-thread="${card.dshThreadId}" data-seq="${Number.isInteger(card.sourceSeq) ? card.sourceSeq : ''}" title="在 DSH 中打开" aria-label="在 DSH 中打开"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5H4.5A1.5 1.5 0 0 0 3 5v6.5A1.5 1.5 0 0 0 4.5 13H11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M9.5 3.5h3v3M12.4 3.6 7.5 8.5"/></svg>DSH</button><button data-action="archive-thread" data-thread="${card.dshThreadId}" title="归档此会话" aria-label="归档此会话"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5h11M5.5 7v5.5a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1V7"/><path d="M4 5 5 2.8a.7.7 0 0 1 .6-.4h4.8a.7.7 0 0 1 .6.4L12 5M6 9.5h4"/></svg>归档</button></footer>
+    <footer><button data-action="show-thread" data-thread="${card.dshThreadId}" data-card="${escapeHtml(card.id)}" title="查看完整会话" aria-label="查看完整会话"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 8.5 8 2.5l6 6V13.5a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5Z"/><path d="M6.2 14v-3.6a1.8 1.8 0 0 1 3.6 0V14" /></svg>详情</button><button data-action="open-dsh" data-thread="${card.dshThreadId}" data-seq="${Number.isInteger(card.sourceSeq) ? card.sourceSeq : ''}" title="在 DSH 中打开" aria-label="在 DSH 中打开"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5H4.5A1.5 1.5 0 0 0 3 5v6.5A1.5 1.5 0 0 0 4.5 13H11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M9.5 3.5h3v3M12.4 3.6 7.5 8.5"/></svg>DSH</button><button data-action="archive-thread" data-thread="${card.dshThreadId}" title="归档整个会话（所有轮次），不是只归档本卡片" aria-label="归档整个会话"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5h11M5.5 7v5.5a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1V7"/><path d="M4 5 5 2.8a.7.7 0 0 1 .6-.4h4.8a.7.7 0 0 1 .6.4L12 5M6 9.5h4"/></svg>归档会话</button></footer>
   </article>`
 }
 
@@ -3980,8 +3983,14 @@ window.addEventListener('message', event => {
     const previousSignature = sessionSignature(state.currentDsh)
     state.currentDsh = data.session
     const nextSignature = sessionSignature(data.session)
-    const preserveCanvasCamera = previousId !== data.session?.id && state.mapCardSessionSwitches.delete(data.session?.id)
     const thread = currentDshThread()
+    const archive = state.archiveNavigation
+    // Archiving may navigate through null before DSH selects another session; neither event should reframe this map.
+    const archiveNavigation = archive !== null && archive !== undefined && archive.workspaceId === state.workspace?.id
+      && (previousId === archive?.sessionId || previousId == null) && (data.session == null || thread !== undefined)
+    const preserveCanvasCamera = previousId !== data.session?.id
+      && (state.mapCardSessionSwitches.delete(data.session?.id) || archiveNavigation)
+    if (previousId !== data.session?.id && data.session?.id) state.archiveNavigation = null
     // A status update for the old host session can arrive while a map click is
     // opening another session. Only actual navigation reconciles selection.
     if (thread !== undefined && previousId !== data.session?.id) {
