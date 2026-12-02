@@ -664,7 +664,9 @@ function openBranch(parent, atSeq = undefined, anchorId = undefined) {
   if (parent.dshSessionId === null) return setError('该节点没有关联的 DSH 会话')
   state.activeId = parent.id
   state.quickPhraseEditorOpen = false
-  state.draft = { kind: 'branch', parentId: parent.id, atSeq, anchorId, text: '', sending: false }
+  const cards = conversationCards(state.workspace?.threads ?? [parent])
+  const source = cards.find(card => card.id === anchorId) ?? cards.filter(card => card.dshThreadId === parent.id).at(-1)
+  state.draft = { kind: 'branch', parentId: parent.id, atSeq, anchorId, groupId: source?.groupId ?? '', text: '', sending: false }
   render()
   window.setTimeout(() => document.querySelector('[data-draft] textarea')?.focus(), 0)
 }
@@ -721,7 +723,7 @@ async function submitDraft() {
       ?? sourceCards.filter(card => card.dshThreadId === parent.id).at(-1)
     const session = draft.session ?? await dshRpc('synapse:fork-session', { sessionId: parent.dshSessionId, atSeq: draft.atSeq })
     draft.session = session
-    await saveOrganization({ session: { id: session.id, groupId: sourceCard?.groupId ?? null, tags: [] } })
+    await saveOrganization({ session: { id: session.id, groupId: draft.groupId === undefined ? sourceCard?.groupId ?? null : draft.groupId || null, tags: [] } })
     if (draft.anchorId !== undefined) rememberBranchAnchor(session.id, draft.anchorId)
     const result = await api(`/synapse/api/threads/${parent.id}/branch`, { method: 'POST', body: JSON.stringify({ title: text.slice(0, 42), dshSessionId: session.id, dshSessionTitle: session.title, position: branchPosition }) })
     if (state.workspace !== null && !state.workspace.threads.some(thread => thread.id === result.thread.id || thread.dshSessionId === result.thread.dshSessionId)) state.workspace.threads.push(result.thread)
@@ -2035,7 +2037,7 @@ function draftCard(cards) {
   const continuing = draft.kind === 'continue'
   return `<article class="thread-card draft-card" data-card-id="draft" style="left:${placement.position.x}px;top:${placement.position.y}px;--thread-color:#3478f6">
     <div class="thread-card-head"><span class="topic-dot"></span><strong>${continuing ? '新的追问' : '新的分支'}</strong></div>
-    <form class="draft-branch-form" data-draft>${draftQuickPhrases(draft)}<textarea maxlength="4000" placeholder="${continuing ? '输入追问' : '输入这个分支的新问题'}" ${draft.sending ? 'disabled' : ''}>${escapeHtml(draft.text)}</textarea>${draftActions(draft)}</form>
+    <form class="draft-branch-form" data-draft>${draftQuickPhrases(draft)}${continuing ? '' : `<div class="draft-organization">${draftGroupField(draft)}</div>`}<textarea maxlength="4000" placeholder="${continuing ? '输入追问' : '输入这个分支的新问题'}" ${draft.sending ? 'disabled' : ''}>${escapeHtml(draft.text)}</textarea>${draftActions(draft)}</form>
   </article>`
 }
 
@@ -2358,7 +2360,14 @@ function newSessionOrganizationFields(draft) {
   const groups = state.workspace?.organization?.groups ?? []
   const tags = [...new Set(Object.values(state.workspace?.organization?.sessions ?? {}).flatMap(item => item.tags ?? [])
     .concat(Object.values(state.workspace?.organization?.cards ?? {}).flatMap(item => item.tags ?? [])))]
-  return `<div class="draft-organization"><label>标签<input data-draft-tags maxlength="320" value="${escapeHtml(draft.tags ?? '')}" placeholder="可选，多个标签用逗号分隔" list="canvas-known-tags" ${draft.sending ? 'disabled' : ''}></label><datalist id="canvas-known-tags">${tags.map(tag => `<option value="${escapeHtml(tag)}"></option>`).join('')}</datalist>${groups.length ? `<label>分区${styledSelect({ id: 'draft-group', label: '新会话分区', value: draft.groupId ?? '', options: [{ value: '', label: '未分区' }, ...groups.map(group => ({ value: group.id, label: group.title }))], disabled: draft.sending, attributes: 'data-draft-group' })}</label>` : ''}</div>`
+  return `<div class="draft-organization"><label>标签<input data-draft-tags maxlength="320" value="${escapeHtml(draft.tags ?? '')}" placeholder="可选，多个标签用逗号分隔" list="canvas-known-tags" ${draft.sending ? 'disabled' : ''}></label><datalist id="canvas-known-tags">${tags.map(tag => `<option value="${escapeHtml(tag)}"></option>`).join('')}</datalist>${groups.length ? draftGroupField(draft) : ''}</div>`
+}
+
+function draftGroupField(draft) {
+  const groups = state.workspace?.organization?.groups ?? []
+  return `<label>分区${styledSelect({ id: 'draft-group', label: draft.kind === 'branch' ? '新分支分区' : '新会话分区',
+    value: draft.groupId ?? '', options: [{ value: '', label: '未分区' }, ...groups.map(group => ({ value: group.id, label: group.title }))],
+    disabled: draft.sending, attributes: 'data-draft-group' })}</label>`
 }
 
 function canvasGroupBounds(cards) {

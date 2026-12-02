@@ -251,3 +251,64 @@ test('automatic layout clears coordinates re-cached by the save completion rende
   assert.equal(h.state.cardPositions.size, 0)
   assert.equal(renders, 1)
 })
+
+function branchDraftHarness() {
+  const cards = [
+    { id: 'parent:turn:0', dshThreadId: 'parent', groupId: 'g1' },
+    { id: 'parent:turn:2', dshThreadId: 'parent', groupId: 'g2' },
+  ]
+  const parent = { id: 'parent', dshSessionId: 'session-parent' }
+  const writes = []
+  let change
+  const h = vm.createContext({
+    state: { workspace: { id: 'dsh:a', threads: [parent], organization: { groups: [{ id: 'g1', title: '来源分区' }, { id: 'g2', title: '其他分区' }] } },
+      draft: null, pendingReplies: new Map(), error: '' },
+    activeSelectMenu: null, escapeHtml: value => String(value ?? ''),
+    render() {}, window: { setTimeout() {} }, app: { addEventListener: (type, listener) => { change = listener } },
+    conversationCards: () => cards, draftPlacement: () => ({ parent: cards[0], position: { x: 451, y: 82 } }),
+    draftActions: () => '', draftQuickPhrases: () => '', invalidateCanvasGraph() {}, rememberBranchAnchor() {},
+    setError(error) { throw error }, loadThreadHistory: async () => {}, refreshProjection: async () => {},
+    saveOrganization: async input => writes.push(plain(input)),
+    dshRpc: async () => ({ id: 'session-child', title: '新分支' }),
+    api: async () => ({ thread: { id: 'child', dshSessionId: 'session-child' } }),
+  })
+  vm.runInContext([
+    snippet('function openBranch(', 'async function sendMessage('),
+    snippet('async function submitDraft()', 'function threadsById()'),
+    snippet('function styledSelect(', 'function selectOptions('),
+    snippet('function draftCard(', 'function selectionFollowupButton('),
+    snippet('function newSessionOrganizationFields(', 'function canvasGroupBounds('),
+    snippet("app.addEventListener('change', event => {", "app.addEventListener('input', event =>"),
+  ].join('\n'), h)
+  return { h, parent, cards, writes, change: value => change({ target: { value, matches: selector => selector === '[data-draft-group]' } }) }
+}
+
+test('new branch selector defaults to the source card group, supports no group, and preserves manual selection across renders', () => {
+  const { h, parent, cards, change } = branchDraftHarness()
+  h.openBranch(parent, 1, 'parent:turn:0')
+  assert.equal(h.state.draft.groupId, 'g1')
+  assert.match(h.draftCard(cards), /aria-label="新分支分区：来源分区"/)
+  change('g2')
+  assert.match(h.draftCard(cards), /aria-label="新分支分区：其他分区"/)
+  change('')
+  assert.match(h.draftCard(cards), /aria-label="新分支分区：未分区"/)
+  h.openBranch(parent)
+  assert.equal(h.state.draft.groupId, 'g2')
+  cards[0].groupId = null
+  h.openBranch(parent, 1, 'parent:turn:0')
+  assert.equal(h.state.draft.groupId, '')
+  h.state.draft.sending = true
+  assert.match(h.draftGroupField(h.state.draft), /disabled/)
+})
+
+test('fork submission saves the inherited, overridden or explicitly empty group selection', async () => {
+  for (const selected of [undefined, 'g2', '']) {
+    const { h, parent, writes, change } = branchDraftHarness()
+    h.openBranch(parent, 1, 'parent:turn:0')
+    if (selected !== undefined) change(selected)
+    h.state.draft.text = '新问题'
+    await h.submitDraft()
+    assert.equal(h.state.draft, null)
+    assert.deepEqual(writes, [{ session: { id: 'session-child', groupId: selected === undefined ? 'g1' : selected || null, tags: [] } }])
+  }
+})
