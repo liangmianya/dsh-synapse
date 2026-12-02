@@ -101,7 +101,7 @@ export class WorkspaceStore {
       }
       if (input.resetPositions !== undefined) {
         if (input.resetPositions !== true) throw new InputError('resetPositions 必须为 true')
-        for (const card of Object.values(next.cards)) delete card.position
+        for (const item of [...Object.values(next.cards), ...Object.values(next.sessions)]) delete item.position
       }
       if (input.removeGroup !== undefined) {
         if (!next.groups.some(group => group.id === input.removeGroup)) throw new InputError('分区不存在')

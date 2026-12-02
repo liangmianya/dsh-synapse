@@ -173,7 +173,10 @@ test('retrying group creation is idempotent and automatic layout clears only pos
   await store.updateOrganization(key, input)
   await store.updateOrganization(key, input)
   await store.updateOrganization(key, { cards: [{ id: 't:turn:0', groupId, tags: ['重点'], position: { x: 600, y: 300 } }] })
+  await store.updateOrganization(key, { session: { id: 'child', groupId, position: { x: 1000, y: 1000 } } })
   const org = await store.updateOrganization(key, { resetPositions: true })
+  assert.equal(org.sessions.child.position, undefined)
+  assert.equal(org.sessions.child.groupId, groupId)
   assert.equal(org.groups.length, 1)
   assert.deepEqual(org.cards['t:turn:0'], { groupId, tags: ['重点'] })
 })
@@ -264,7 +267,7 @@ function branchDraftHarness() {
     state: { workspace: { id: 'dsh:a', threads: [parent], organization: { groups: [{ id: 'g1', title: '来源分区' }, { id: 'g2', title: '其他分区' }] } },
       draft: null, pendingReplies: new Map(), error: '' },
     activeSelectMenu: null, escapeHtml: value => String(value ?? ''),
-    render() {}, window: { setTimeout() {} }, app: { addEventListener: (type, listener) => { change = listener } },
+    render() {}, focusDraftInput() {}, window: { setTimeout() {} }, app: { addEventListener: (type, listener) => { change = listener } },
     conversationCards: () => cards, draftPlacement: () => ({ parent: cards[0], position: { x: 451, y: 82 } }),
     draftActions: () => '', draftQuickPhrases: () => '', invalidateCanvasGraph() {}, rememberBranchAnchor() {},
     setError(error) { throw error }, loadThreadHistory: async () => {}, refreshProjection: async () => {},
@@ -309,6 +312,81 @@ test('fork submission saves the inherited, overridden or explicitly empty group 
     h.state.draft.text = '新问题'
     await h.submitDraft()
     assert.equal(h.state.draft, null)
-    assert.deepEqual(writes, [{ session: { id: 'session-child', groupId: selected === undefined ? 'g1' : selected || null, tags: [] } }])
+    assert.deepEqual(writes, [{ session: { id: 'session-child', groupId: selected === undefined ? 'g1' : selected || null, tags: [], position: { x: 451, y: 82 } } }])
   }
+})
+
+test('a branch draft aligns to the next column below its siblings, ignores distant unrelated rows, and honors dragging', () => {
+  const h = graphHarness({ groups: [], cards: {}, sessions: {} })
+  vm.runInContext(snippet('function branchCardPosition(', 'function draftCard('), h)
+  const parent = { id: 'p', dshThreadId: 't', position: { x: 100, y: 200 } }
+  const cards = [parent,
+    { id: 'continue', parentId: 'p', position: { x: 465, y: 200 } },
+    { id: 'fork', parentId: 'p', position: { x: 465, y: 518 } },
+    { id: 'distant', parentId: null, position: { x: 465, y: 9000 } },
+  ]
+  h.state.draft = { kind: 'branch', parentId: 't', anchorId: 'p' }
+  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 465, y: 836 })
+  h.state.draft.position = { x: 800, y: -100 }
+  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 800, y: -100 })
+  h.state.draft = { kind: 'continue', parentId: 't', anchorId: 'p' }
+  assert.deepEqual(plain(h.draftPlacement([parent]).position), { x: 465, y: 200 })
+})
+
+test('a fork keeps its first-card position through pending and durable turn IDs, while explicit card moves take precedence', () => {
+  const org = { groups: [], cards: {}, sessions: { child: { position: { x: 465, y: 518 } } } }
+  const h = graphHarness(org)
+  const parent = thread('parent')
+  const child = thread('child', 'parent', [{ kind: 'user', text: '新问题', pending: true }])
+  assert.deepEqual(plain(h.conversationCards([parent, child]).find(card => card.dshThreadId === 'child').position), { x: 465, y: 518 })
+  child.messages[0] = { kind: 'user', sourceSeq: 100, text: '新问题' }
+  assert.deepEqual(plain(h.conversationCards([parent, child]).find(card => card.dshThreadId === 'child').position), { x: 465, y: 518 })
+  org.cards['child:turn:100'] = { position: { x: 900, y: 700 } }
+  assert.deepEqual(plain(h.conversationCards([parent, child]).find(card => card.dshThreadId === 'child').position), { x: 900, y: 700 })
+})
+
+test('a moved follow-up draft pins its turn alias before rendering and saves the durable position once the reply arrives', async () => {
+  const remembered = [], writes = []
+  const parent = { id: 'parent', dshSessionId: 'session-parent', messages: [{ kind: 'user', sourceSeq: 0, text: '之前的问题' }] }
+  const h = vm.createContext({
+    Date, state: { pendingReplies: new Map(), error: '', liveReplies: new Map() },
+    messagesFor: thread => thread.messages, rememberCardPosition: (id, position) => remembered.push({ id, position: plain(position) }),
+    persistCardPositions() {}, invalidateCanvasGraph() {}, render() {}, dshRpc: async () => {}, loadThreadHistory: async () => {},
+    saveOrganization: async input => writes.push(plain(input)), setError(error) { throw error },
+  })
+  vm.runInContext(snippet('async function sendMessage(', 'async function submitDraft()')
+    + snippet('function pendingUserIndex(', 'function messagesFor('), h)
+  const position = { x: 800, y: -100 }
+  await h.sendMessage(parent, '追问', position)
+  assert.deepEqual(remembered, [{ id: 'parent:turn-index:1', position }])
+  const at = new Date(h.state.pendingReplies.get('session-parent').at).toISOString()
+  const messages = [...parent.messages, { kind: 'user', sourceSeq: 42, text: '追问', at }, { kind: 'assistant', sourceSeq: 43, text: '回复' }]
+  assert.equal(h.settlePendingReply(parent, messages), true)
+  assert.equal(h.settlePendingReply(parent, messages), false)
+  assert.deepEqual(writes, [{ cards: [{ id: 'parent:turn:42', position }] }])
+})
+
+test('focusing a draft avoids native scrolling and only pans the canvas enough to reveal it', () => {
+  let focusOptions, syncs = 0
+  class HTMLElement {}
+  class HTMLTextAreaElement extends HTMLElement {}
+  const input = new HTMLTextAreaElement(), viewport = new HTMLElement(), draft = new HTMLElement()
+  input.value = '草稿'
+  input.focus = options => { focusOptions = options }
+  input.setSelectionRange = () => {}
+  input.closest = () => draft
+  viewport.getBoundingClientRect = () => ({ left: 100, right: 1100, top: 50, bottom: 750 })
+  let box = { left: 900, right: 1210, top: 600, bottom: 900 }
+  draft.getBoundingClientRect = () => box
+  const h = vm.createContext({ HTMLElement, HTMLTextAreaElement,
+    document: { querySelector: selector => selector === '[data-draft] textarea' ? input : viewport },
+    state: { canvasCamera: { x: 0, y: 0 } }, applyCanvasTransform() {}, syncCanvasViewport() { syncs++ },
+  })
+  vm.runInContext(snippet('function focusDraftInput()', 'function openContinue('), h)
+  h.focusDraftInput()
+  assert.deepEqual(plain(focusOptions), { preventScroll: true })
+  assert.deepEqual(plain(h.state.canvasCamera), { x: -134, y: -174 })
+  box = { left: 200, right: 510, top: 200, bottom: 500 }
+  h.focusDraftInput()
+  assert.equal(syncs, 1)
 })

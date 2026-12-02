@@ -274,7 +274,7 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
 .card-inspector-actions .primary:hover { border-color: #2563eb; background: #2563eb; }
 .draft-card { z-index: 2; height: auto; min-height: 228px; border-style: dashed; border-color: #9ca3af; box-shadow: 0 7px 19px rgba(17,24,39,.1); }
 .draft-card strong { color: #1f2937; font-size: 13px; }
-.draft-branch-form { display: grid; justify-items: center; gap: 10px; padding: 10px 12px 12px; }
+.draft-branch-form { display: grid; justify-items: stretch; gap: 10px; padding: 10px 12px 12px; }
 .draft-quick-phrases { display: flex; width: 100%; flex-wrap: wrap; gap: 6px; }
 .draft-quick-phrase, .draft-quick-phrase-add-button { min-height: 26px; border-color: #d8e0e8; border-radius: 999px; background: #f8fafc; padding: 0 9px; color: #526174; font-size: 11px; font-weight: 600; }
 .draft-quick-phrase:hover, .draft-quick-phrase-add-button:hover { border-color: #9bbcf7; background: #eef4ff; color: #2563eb; }
@@ -732,8 +732,9 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
 .organization-dialog p { font-size: 13px; color: #64748b; }
 .organization-dialog .organization-dialog-error { color: #dc2626; }
 .organization-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-.draft-organization { padding: 0 12px; }
-.draft-organization label { margin-bottom: 6px; }
+.draft-organization { display: grid; width: 100%; gap: 8px; padding: 0; }
+.draft-organization label { display: flex; align-items: center; gap: 10px; margin: 0; color: #64748b; font-size: 12px; }
+.draft-organization :is(input, .synapse-select) { flex: 1; min-width: 0; }
 .first-session-card:has(.draft-organization) { height: 410px; }
 [data-theme="dark"] .canvas-group { border-color: hsl(var(--group-hue) 55% 47%); background: hsl(var(--group-hue) 70% 55% / .1); }
 [data-theme="dark"] .canvas-group header button { color: #cbd5e1; }

@@ -330,3 +330,30 @@ test('dragging a group header moves hidden members too and Escape restores the g
   assert.deepEqual(plain(group.position), { x: 186, y: 142 })
   assert.equal(writes.length, 1)
 })
+
+test('branch and follow-up drafts can be dragged at zoom without saving fake card IDs; Escape restores the draft', () => {
+  for (const kind of ['branch', 'continue']) {
+    const h = harness()
+    const writes = []
+    h.context.saveOrganization = async input => { writes.push(input) }
+    h.state.draft = { kind, text: '未发送', position: { x: 100, y: 200 } }
+    h.card.dataset.cardId = 'draft'
+    h.down()
+    h.up({ clientX: 60, clientY: 40 })
+    assert.deepEqual(plain(h.state.draft.position), { x: 200, y: 260 })
+    assert.equal(h.card.style.left, '200px')
+    assert.equal(h.saves.length, 0)
+    assert.equal(writes.length, 0)
+    assert.equal(h.state.selectedCardIds.size, 0)
+    h.down()
+    h.move({ clientX: 100, clientY: 90 })
+    h.step()
+    h.key('Escape')
+    assert.deepEqual(plain(h.state.draft.position), { x: 200, y: 260 })
+    assert.equal(h.state.draft.text, '未发送')
+    h.state.draft.sending = true
+    h.down()
+    h.up({ clientX: 100, clientY: 90 })
+    assert.deepEqual(plain(h.state.draft.position), { x: 200, y: 260 })
+  }
+})

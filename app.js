@@ -272,7 +272,7 @@ function resetCardPositions() {
     localStorage.removeItem(LEGACY_CARD_POSITIONS_KEY)
     localStorage.removeItem('dsh-synapse:card-positions:v2')
   } catch { /* Private browsing may disable local storage. */ }
-  if (Object.values(state.workspace?.organization?.cards ?? {}).some(card => card.position)) {
+  if ([...Object.values(state.workspace?.organization?.cards ?? {}), ...Object.values(state.workspace?.organization?.sessions ?? {})].some(item => item.position)) {
     void saveOrganization({ resetPositions: true }).then(() => {
       if (state.workspace?.id === workspaceId) {
         state.cardPositions.clear()
@@ -579,7 +579,7 @@ function openNewSession() {
   state.error = ''
   resetCanvasCamera()
   render()
-  window.setTimeout(() => document.querySelector('[data-draft] textarea')?.focus(), 0)
+  window.setTimeout(focusDraftInput, 0)
 }
 
 async function archiveThread(thread) {
@@ -647,8 +647,19 @@ async function archiveThread(thread) {
 function focusDraftInput() {
   const input = document.querySelector('[data-draft] textarea')
   if (!(input instanceof HTMLTextAreaElement)) return
-  input.focus()
+  input.focus({ preventScroll: true })
   input.setSelectionRange(input.value.length, input.value.length)
+  const viewport = document.querySelector('.canvas-viewport')
+  const draft = input.closest('.draft-card')
+  if (!(viewport instanceof HTMLElement) || !(draft instanceof HTMLElement)) return
+  const bounds = viewport.getBoundingClientRect(), card = draft.getBoundingClientRect()
+  const dx = card.left < bounds.left + 24 ? bounds.left + 24 - card.left : Math.min(0, bounds.right - 24 - card.right)
+  const dy = card.top < bounds.top + 24 ? bounds.top + 24 - card.top : Math.min(0, bounds.bottom - 24 - card.bottom)
+  if (dx || dy) {
+    state.canvasCamera = { x: state.canvasCamera.x + dx, y: state.canvasCamera.y + dy }
+    applyCanvasTransform()
+    syncCanvasViewport({ immediate: true })
+  }
 }
 
 function openContinue(parent, anchorId = undefined, text = '') {
@@ -668,13 +679,18 @@ function openBranch(parent, atSeq = undefined, anchorId = undefined) {
   const source = cards.find(card => card.id === anchorId) ?? cards.filter(card => card.dshThreadId === parent.id).at(-1)
   state.draft = { kind: 'branch', parentId: parent.id, atSeq, anchorId, groupId: source?.groupId ?? '', text: '', sending: false }
   render()
-  window.setTimeout(() => document.querySelector('[data-draft] textarea')?.focus(), 0)
+  window.setTimeout(focusDraftInput, 0)
 }
 
-async function sendMessage(thread, text) {
+async function sendMessage(thread, text, position = undefined) {
   if (thread.dshSessionId === null) throw new Error('该节点没有关联的 DSH 会话')
   if (state.pendingReplies.has(thread.dshSessionId)) throw new Error('该会话正在回复，请稍后再发送')
-  state.pendingReplies.set(thread.dshSessionId, { text, at: Date.now() })
+  if (position) {
+    const turnIndex = messagesFor(thread, false).filter(message => message.kind === 'user').length
+    rememberCardPosition(`${thread.id}:turn-index:${turnIndex}`, position)
+    persistCardPositions()
+  }
+  state.pendingReplies.set(thread.dshSessionId, { text, at: Date.now(), ...(position ? { position } : {}) })
   invalidateCanvasGraph()
   state.error = ''
   render()
@@ -693,7 +709,7 @@ async function submitDraft() {
   const draft = state.draft
   const text = draft?.text.trim()
   if (draft === null || draft.sending || !text) return
-  const branchPosition = draft.kind === 'branch' && state.workspace !== null ? draftPlacement(conversationCards(state.workspace.threads))?.position : undefined
+  const draftPosition = draft.kind !== 'new' && state.workspace !== null ? draftPlacement(conversationCards(state.workspace.threads))?.position : undefined
   draft.sending = true
   state.error = ''
   render()
@@ -702,7 +718,7 @@ async function submitDraft() {
       const tags = parseCanvasTags(draft.tags ?? '')
       const session = draft.session ?? await dshRpc('synapse:create-session', { workspaceId: state.selectedDshWorkspaceId, cwd: state.currentDsh?.cwd })
       draft.session = session
-      await saveOrganization({ session: { id: session.id, tags, groupId: draft.groupId || null } })
+      await saveOrganization({ session: { id: session.id, tags, groupId: draft.groupId || null, ...(draft.position ? { position: draft.position } : {}) } })
       await dshRpc('synapse:send-message', { sessionId: session.id, text })
       state.draft = null
       render()
@@ -715,7 +731,7 @@ async function submitDraft() {
     if (parent === undefined) throw new Error('来源会话不存在')
     if (draft.kind === 'continue') {
       state.draft = null
-      await sendMessage(parent, text)
+      await sendMessage(parent, text, draftPosition)
       return
     }
     const sourceCards = conversationCards(state.workspace.threads)
@@ -723,9 +739,9 @@ async function submitDraft() {
       ?? sourceCards.filter(card => card.dshThreadId === parent.id).at(-1)
     const session = draft.session ?? await dshRpc('synapse:fork-session', { sessionId: parent.dshSessionId, atSeq: draft.atSeq })
     draft.session = session
-    await saveOrganization({ session: { id: session.id, groupId: draft.groupId === undefined ? sourceCard?.groupId ?? null : draft.groupId || null, tags: [] } })
+    await saveOrganization({ session: { id: session.id, groupId: draft.groupId === undefined ? sourceCard?.groupId ?? null : draft.groupId || null, tags: [], position: draftPosition } })
     if (draft.anchorId !== undefined) rememberBranchAnchor(session.id, draft.anchorId)
-    const result = await api(`/synapse/api/threads/${parent.id}/branch`, { method: 'POST', body: JSON.stringify({ title: text.slice(0, 42), dshSessionId: session.id, dshSessionTitle: session.title, position: branchPosition }) })
+    const result = await api(`/synapse/api/threads/${parent.id}/branch`, { method: 'POST', body: JSON.stringify({ title: text.slice(0, 42), dshSessionId: session.id, dshSessionTitle: session.title, position: draftPosition }) })
     if (state.workspace !== null && !state.workspace.threads.some(thread => thread.id === result.thread.id || thread.dshSessionId === result.thread.dshSessionId)) state.workspace.threads.push(result.thread)
     state.activeId = result.thread.id
     state.draft = null
@@ -774,6 +790,9 @@ function settlePendingReply(thread, messages) {
   if (pending === undefined) return false
   const userIndex = pendingUserIndex(messages, pending)
   if (userIndex === -1 || !messages.slice(userIndex + 1).some(message => message.kind === 'error' || message.kind === 'assistant' && message.text?.trim())) return false
+  if (pending.position && Number.isInteger(messages[userIndex].sourceSeq)) {
+    void saveOrganization({ cards: [{ id: `${thread.id}:turn:${messages[userIndex].sourceSeq}`, position: pending.position }] }).catch(setError)
+  }
   state.pendingReplies.delete(thread.dshSessionId)
   return true
 }
@@ -950,7 +969,7 @@ function refreshCardConnectors(cardId) {
     const toId = path.getAttribute('data-to')
     if (fromId === null || toId === null) continue
     const fromCard = byId.get(fromId)
-    const toCard = byId.get(toId)
+    const toCard = toId === 'draft' && state.draft?.position ? state.draft : byId.get(toId)
     if (fromCard === undefined || toCard === undefined) continue
     // Data-driven endpoints: the counterpart card may be unmounted (outside
     // the viewport) but its position is still authoritative.
@@ -959,7 +978,7 @@ function refreshCardConnectors(cardId) {
 }
 
 function initialCanvasCamera(cards) {
-  const draft = state.draft?.kind === 'new' ? { id: 'draft:new', position: { x: 86, y: 82 } } : draftPlacement(cards)
+  const draft = state.draft?.kind === 'new' ? { id: 'draft:new', position: state.draft.position ?? { x: 86, y: 82 } } : draftPlacement(cards)
   // Focus the active conversation's latest turn, not its first: after many
   // rounds the canvas should open where work is happening, at the newest card.
   const activeCards = state.activeId === null || state.activeId === undefined ? [] : cards.filter(card => card.dshThreadId === state.activeId)
@@ -973,7 +992,7 @@ function initialCanvasCamera(cards) {
 function placeConversationCards(cards) {
   const saved = new Map(cards.flatMap(card => {
     if (card.positionLocked !== true) return []
-    const position = state.workspace?.organization?.cards[card.id]?.position ?? state.cardPositions.get(card.id) ?? state.cardPositions.get(card.positionKey)
+    const position = state.workspace?.organization?.cards[card.id]?.position ?? state.cardPositions.get(card.id) ?? state.cardPositions.get(card.positionKey) ?? card.position
     return position === undefined ? [] : [[card.id, { x: position.x, y: position.y }]]
   }))
   const occupied = new SynapseCache.RegionIndex()
@@ -1086,7 +1105,8 @@ function organizeConversationCards(cards, threads) {
         : item.turnIndex > 0 && parent ? parent.groupId : Object.hasOwn(defaults, 'groupId') ? defaults.groupId : parent?.groupId ?? null
       if (!groupIds.has(item.groupId)) item.groupId = null
       item.tags = stored.tags ?? defaults.tags ?? []
-      if (stored.position) { item.position = { ...stored.position }; item.positionLocked = true }
+      const position = stored.position ?? (!item.positionLocked && item.turnIndex === 0 ? defaults.position : undefined)
+      if (position) { item.position = { ...position }; item.positionLocked = true }
       resolved.add(item.id)
     }
   }
@@ -2016,6 +2036,17 @@ function openSupportPrompt() {
   }
 }
 
+function branchCardPosition(parent, cards) {
+  const x = parent.position.x + 365
+  let y = parent.position.y + CARD_HEIGHT + CARD_GAP_Y
+  for (const card of cards) {
+    if (card.parentId === parent.id && card.position.x < x + CARD_WIDTH && card.position.x + CARD_WIDTH > x && card.position.y >= parent.position.y) {
+      y = Math.max(y, card.position.y + CARD_HEIGHT + CARD_GAP_Y)
+    }
+  }
+  return firstAvailableCardPosition({ x, y }, cards.map(card => card.position))
+}
+
 function draftPlacement(cards) {
   const draft = state.draft
   if (draft === null || draft.kind === 'new') return null
@@ -2023,20 +2054,23 @@ function draftPlacement(cards) {
     ? cards.filter(card => card.dshThreadId === draft.parentId).at(-1)
     : cards.find(card => card.id === draft.anchorId)
   if (parent === undefined) return null
-  return { parent, position: firstAvailableCardPosition({ x: parent.position.x + 365, y: parent.position.y }, cards.map(card => card.position)) }
+  return { parent, position: draft.position ?? (draft.kind === 'branch' ? branchCardPosition(parent, cards)
+    : firstAvailableCardPosition({ x: parent.position.x + 365, y: parent.position.y }, cards.map(card => card.position))) }
 }
 
 function draftCard(cards) {
   const draft = state.draft
-  if (draft?.kind === 'new') return `<article class="thread-card draft-card first-session-card" data-card-id="draft" style="left:86px;top:82px;--thread-color:#3478f6">
-    <div class="thread-card-head"><span class="topic-dot"></span><strong>新会话</strong></div>
+  if (draft?.kind === 'new') return `<article class="thread-card draft-card first-session-card" data-card-id="draft" style="left:${draft.position?.x ?? 86}px;top:${draft.position?.y ?? 82}px;--thread-color:#3478f6">
+    <button class="node-handle" data-drag-card="draft" aria-label="拖动草稿" title="拖动草稿"></button>
+    <div class="thread-card-head" data-card-drag-title><span class="topic-dot"></span><strong>新会话</strong></div>
     <form class="draft-branch-form" data-draft>${newSessionOrganizationFields(draft)}<textarea maxlength="4000" placeholder="输入第一条消息" ${draft.sending ? 'disabled' : ''}>${escapeHtml(draft.text)}</textarea>${draftActions(draft)}</form>
   </article>`
   const placement = draftPlacement(cards)
   if (draft === null || placement === null) return ''
   const continuing = draft.kind === 'continue'
   return `<article class="thread-card draft-card" data-card-id="draft" style="left:${placement.position.x}px;top:${placement.position.y}px;--thread-color:#3478f6">
-    <div class="thread-card-head"><span class="topic-dot"></span><strong>${continuing ? '新的追问' : '新的分支'}</strong></div>
+    <button class="node-handle" data-drag-card="draft" aria-label="拖动草稿" title="拖动草稿"></button>
+    <div class="thread-card-head" data-card-drag-title><span class="topic-dot"></span><strong>${continuing ? '新的追问' : '新的分支'}</strong></div>
     <form class="draft-branch-form" data-draft>${draftQuickPhrases(draft)}${continuing ? '' : `<div class="draft-organization">${draftGroupField(draft)}</div>`}<textarea maxlength="4000" placeholder="${continuing ? '输入追问' : '输入这个分支的新问题'}" ${draft.sending ? 'disabled' : ''}>${escapeHtml(draft.text)}</textarea>${draftActions(draft)}</form>
   </article>`
 }
@@ -3082,6 +3116,8 @@ function beginCanvasGesture(event, viewport, card = null, selecting = false, gro
   cancelCanvasZoom()
   const owner = card ?? viewport
   const cardId = card?.dataset.cardId
+  const movingDraft = cardId === 'draft' ? state.draft : null
+  if (cardId === 'draft' && (!movingDraft || movingDraft.sending)) return
   const original = card === null ? { ...state.canvasCamera }
     : groupId ? { x: 0, y: 0 } : { x: Number.parseFloat(card.style.left), y: Number.parseFloat(card.style.top) }
   if (!Number.isFinite(original.x) || !Number.isFinite(original.y)) return
@@ -3090,11 +3126,11 @@ function beginCanvasGesture(event, viewport, card = null, selecting = false, gro
   const groupOrigin = movingGroup ? { ...movingGroup.position } : null
   const dragIds = groupId ? [...canvasGraphCache.allById.values()].filter(item => item.groupId === groupId).map(item => item.id)
     : state.selectedCardIds.has(cardId) ? [...state.selectedCardIds] : [cardId]
-  const dragCards = card === null ? [] : dragIds
+  const dragCards = movingDraft ? [{ card: { id: 'draft', position: { ...original } }, original, element: card }] : card === null ? [] : dragIds
     .map(id => canvasGraphCache?.allById?.get(id) ?? state.canvasCardsById.get(id)).filter(Boolean)
     .map(item => ({ card: item, original: { ...item.position }, element: item.id === cardId ? card
       : app.querySelector(`[data-card-id="${selectorValue(item.id)}"]`) }))
-  const groupBounds = card !== null && !groupId ? canvasGroupBounds(state.canvasCards ?? []) : []
+  const groupBounds = card !== null && !groupId && !movingDraft ? canvasGroupBounds(state.canvasCards ?? []) : []
   const bounds = selecting ? viewport.getBoundingClientRect() : null
   const worldPoint = point => ({ x: (point.x - bounds.left - state.canvasCamera.x) / state.zoom,
     y: (point.y - bounds.top - state.canvasCamera.y) / state.zoom })
@@ -3131,6 +3167,7 @@ function beginCanvasGesture(event, viewport, card = null, selecting = false, gro
           item.element.style.top = `${item.card.position.y}px`
         }
       }
+      if (movingDraft) movingDraft.position = { ...position }
       for (const item of dragCards) refreshCardConnectors(item.card.id)
       if (movingGroup) movingGroup.position = { x: groupOrigin.x + position.x, y: groupOrigin.y + position.y }
       syncCanvasGroups()
@@ -3163,7 +3200,7 @@ function beginCanvasGesture(event, viewport, card = null, selecting = false, gro
     if (moved) {
       if (cancelled) position = selecting ? origin : original
       apply()
-      if (card !== null) {
+      if (card !== null && !movingDraft) {
         for (const item of dragCards) {
           if (!cancelled) {
             rememberCardPosition(item.card.id, item.card.position, item.card.positionKey ? [item.card.positionKey] : [])
@@ -3563,7 +3600,7 @@ app.addEventListener('pointerdown', event => {
   if (pan || selecting || dragArea !== null) {
     event.preventDefault()
     viewport.focus({ preventScroll: true })
-    if (!pan && card !== null && !state.selectedCardIds.has(card.dataset.cardId)) setCanvasSelection([card.dataset.cardId])
+    if (!pan && card !== null && card.dataset.cardId !== 'draft' && !state.selectedCardIds.has(card.dataset.cardId)) setCanvasSelection([card.dataset.cardId])
     beginCanvasGesture(event, viewport, pan || selecting ? null : card, selecting)
   } else if (control === null) viewport.focus({ preventScroll: true })
 })
