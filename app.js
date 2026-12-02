@@ -274,7 +274,13 @@ function resetCardPositions() {
   } catch { /* Private browsing may disable local storage. */ }
   if (Object.values(state.workspace?.organization?.cards ?? {}).some(card => card.position)) {
     void saveOrganization({ resetPositions: true }).then(() => {
-      if (state.workspace?.id === workspaceId) { resetCanvasCamera(); render() }
+      if (state.workspace?.id === workspaceId) {
+        state.cardPositions.clear()
+        persistCardPositions()
+        invalidateCanvasGraph()
+        resetCanvasCamera()
+        render()
+      }
     }).catch(setError)
   }
 }
@@ -879,7 +885,7 @@ function overlapsCard(position, other) {
 }
 
 function firstAvailableCardPosition(position, occupied) {
-  const candidate = { x: Math.round(position.x), y: Math.max(82, Math.round(position.y)) }
+  const candidate = { x: Math.round(position.x), y: Math.round(position.y) }
   while (true) {
     const collisions = occupied.filter(other => overlapsCard(candidate, other))
     if (collisions.length === 0) return candidate
@@ -966,15 +972,23 @@ function placeConversationCards(cards) {
     return position === undefined ? [] : [[card.id, { x: position.x, y: position.y }]]
   }))
   const occupied = new SynapseCache.RegionIndex()
+  for (const card of cards) if (saved.has(card.id)) occupied.set({ ...card, position: saved.get(card.id) })
+  const placed = new Map()
   for (const card of cards) {
     const position = saved.get(card.id)
     if (position !== undefined) {
       card.position = position
+      placed.set(card.id, card)
       continue
     }
     const candidate = { ...(card.naturalPosition ?? card.position) }
+    const parent = placed.get(card.parentId)
+    if (parent) {
+      candidate.x = parent.position.x + 365
+      candidate.y += parent.position.y - parent.naturalPosition.y
+    }
     candidate.x = Math.round(candidate.x)
-    candidate.y = Math.max(82, Math.round(candidate.y))
+    candidate.y = Math.round(candidate.y)
     while (true) {
       const collisions = occupied.query({ left: candidate.x, right: candidate.x + CARD_WIDTH, top: candidate.y, bottom: candidate.y + CARD_HEIGHT })
         .filter(other => overlapsCard(candidate, other.position))
@@ -983,6 +997,7 @@ function placeConversationCards(cards) {
     }
     card.position = candidate
     occupied.set(card)
+    placed.set(card.id, card)
   }
   return cards
 }
@@ -1011,6 +1026,7 @@ function layoutConversationGraph(cards, threads) {
 
   const byId = new Map(cards.map(card => [card.id, card]))
   const positioned = new Map()
+  const placementOrder = []
   const positionFor = card => {
     const chain = []
     const visiting = new Set()
@@ -1023,9 +1039,14 @@ function layoutConversationGraph(cards, threads) {
     let parentPosition = current === undefined ? undefined : positioned.get(current.id)
     while (chain.length > 0) {
       const next = chain.pop()
-      const position = { x: parentPosition === undefined ? 86 : parentPosition.x + 365,
-        y: 82 + (laneByThread.get(next.dshThreadId) ?? 0) * (CARD_HEIGHT + CARD_GAP_Y) }
+      const parent = byId.get(next.parentId)
+      const lane = laneByThread.get(next.dshThreadId) ?? 0
+      const parentLane = laneByThread.get(parent?.dshThreadId) ?? 0
+      const position = next.positionLocked ? next.position : { x: parentPosition === undefined ? 86 : parentPosition.x + 365,
+        y: parentPosition === undefined ? 82 + lane * (CARD_HEIGHT + CARD_GAP_Y)
+          : parentPosition.y + (lane - parentLane) * (CARD_HEIGHT + CARD_GAP_Y) }
       positioned.set(next.id, position)
+      placementOrder.push(next)
       parentPosition = position
     }
     return positioned.get(card.id)
@@ -1034,7 +1055,8 @@ function layoutConversationGraph(cards, threads) {
     card.naturalPosition = positionFor(card)
     if (!card.positionLocked) card.position = card.naturalPosition
   }
-  return placeConversationCards(cards)
+  placeConversationCards(placementOrder)
+  return cards
 }
 
 function organizeConversationCards(cards, threads) {
@@ -1061,30 +1083,6 @@ function organizeConversationCards(cards, threads) {
       item.tags = stored.tags ?? defaults.tags ?? []
       if (stored.position) { item.position = { ...stored.position }; item.positionLocked = true }
       resolved.add(item.id)
-    }
-  }
-  return cards
-}
-
-function placeGroupedCards(cards) {
-  const groups = state.workspace?.organization?.groups ?? []
-  for (const group of groups) {
-    const members = cards.filter(card => card.groupId === group.id)
-    const placed = members.filter(card => card.positionLocked)
-    const origin = placed.length ? { x: Math.min(...placed.map(card => card.position.x)), y: Math.min(...placed.map(card => card.position.y)) } : group.position
-    const occupied = new SynapseCache.RegionIndex()
-    for (const card of placed) occupied.set(card)
-    let slot = 0
-    for (const card of members) {
-      if (card.positionLocked) continue
-      let position
-      do {
-        position = { x: origin.x + (slot % 3) * (CARD_WIDTH + 48), y: origin.y + Math.floor(slot / 3) * (CARD_HEIGHT + 64) }
-        slot++
-      } while (occupied.query({ left: position.x - 24, right: position.x + CARD_WIDTH + 24,
-        top: position.y - 32, bottom: position.y + CARD_HEIGHT + 32 }).length)
-      card.position = position
-      occupied.set(card)
     }
   }
   return cards
@@ -1197,7 +1195,7 @@ function conversationCards(threads) {
     }
   }
   organizeConversationCards(cards, threads)
-  return placeGroupedCards(layoutConversationGraph(cards, threads))
+  return layoutConversationGraph(cards, threads)
 }
 
 function conversationThreadScope(threads, rootId) {
@@ -2089,6 +2087,11 @@ function ensureCanvasGraph(threads) {
   canvasGraphCache = { workspace: state.workspace, revision: canvasGraphRevision, focusedThreadId: state.focusedThreadId, tagFilter: state.tagFilter, graph, index, children, byMessage,
     allById: new Map(allCards.map(card => [card.id, card])), scopeCardIds: new Set(scopedCards.map(card => card.id)), latestByThread,
     threadById: new Map(threads.map(thread => [thread.id, thread])) }
+  for (const card of allCards) {
+    // Pending turns receive a durable source seq later; their turn-index alias keeps the same position.
+    if (card.questionMessage?.pending) rememberCardPosition(card.positionKey, card.position)
+    else rememberCardPosition(card.id, card.position, [card.positionKey])
+  }
   state.canvasCards = graph.cards
   state.canvasCardsById = new Map(graph.cards.map(card => [card.id, card]))
   for (const id of state.selectedCardIds) if (!state.canvasCardsById.has(id)) state.selectedCardIds.delete(id)
@@ -2288,7 +2291,7 @@ function syncCanvasDraft() {
   const layer = document.querySelector('.cards-layer')
   if (!layer) return
   const previous = layer.querySelector('.draft-card')
-  const html = draftCard(state.canvasCards ?? [])
+  const html = draftCard(canvasGraphCache ? [...canvasGraphCache.allById.values()] : state.canvasCards ?? [])
   if (!html) { previous?.remove(); return }
   if (previous) patchElementHtml(previous, html)
   else {
@@ -2315,9 +2318,7 @@ function saveOrganization(input) {
     // Freeze existing implicit memberships: regrouping one turn must not silently move its unselected successors.
     const updated = new Set(payload.cards.map(card => card.id))
     for (const card of canvasGraphCache.allById.values()) {
-      if (!updated.has(card.id) && !Object.hasOwn(state.workspace.organization?.cards[card.id] ?? {}, 'groupId')) {
-        payload.cards.push({ id: card.id, groupId: card.groupId ?? null })
-      }
+      if (!updated.has(card.id)) payload.cards.push({ id: card.id, groupId: card.groupId ?? null, position: { ...card.position } })
     }
   }
   const task = organizationWriteQueue.then(async () => {
@@ -2403,20 +2404,11 @@ function organizationFilter() {
 }
 
 async function assignCanvasGroup(ids, groupId) {
-  const workspaceId = state.workspace.id
-  const allCards = [...canvasGraphCache.allById.values()]
-  const selected = new Set(ids)
-  const group = state.workspace.organization.groups.find(group => group.id === groupId)
-  if (!group) return saveOrganization({ cards: ids.map(id => ({ id, groupId: null })) })
-  const members = allCards.filter(card => card.groupId === groupId || selected.has(card.id))
-  const existing = members.filter(card => card.groupId === groupId)
-  const origin = existing.length ? { x: Math.min(...existing.map(card => card.position.x)), y: Math.min(...existing.map(card => card.position.y)) } : group.position
-  await saveOrganization({ cards: members.map((card, index) => ({ id: card.id, groupId,
-    position: { x: origin.x + (index % 3) * (CARD_WIDTH + 48), y: origin.y + Math.floor(index / 3) * (CARD_HEIGHT + 64) } })) })
-  // Server positions take precedence over this browser's legacy local coordinates.
-  if (state.workspace?.id !== workspaceId) return
-  render()
-  fitCanvasCards(true)
+  await saveOrganization({ cards: ids.map(id => {
+    const card = canvasGraphCache.allById.get(id)
+    if (!card) throw new Error('卡片已不在当前工作区，请重新选择')
+    return { id, groupId, position: { ...card.position } }
+  }) })
 }
 
 function openOrganizationDialog(kind, groupId) {
@@ -2448,8 +2440,9 @@ function openOrganizationDialog(kind, groupId) {
     submit.disabled = true
     try {
       if (kind === 'create') {
-        const right = Math.max(0, ...(state.canvasCards ?? []).map(card => card.position.x + CARD_WIDTH))
-        await saveOrganization({ group: { id: createdGroupId, title: data.get('title'), position: { x: right + 120, y: 100 } } })
+        const members = ids.map(id => canvasGraphCache.allById.get(id)).filter(Boolean)
+        const position = { x: Math.min(...members.map(card => card.position.x)), y: Math.min(...members.map(card => card.position.y)) }
+        await saveOrganization({ group: { id: createdGroupId, title: data.get('title'), position } })
         if (state.workspace?.id !== workspaceId) { dialog.close(); return }
         await assignCanvasGroup(ids, createdGroupId)
       } else if (kind === 'rename') await saveOrganization({ group: { id: groupId, title: data.get('title') } })

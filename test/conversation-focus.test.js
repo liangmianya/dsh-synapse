@@ -91,6 +91,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
   })
   vm.runInContext([
     cacheSource,
+    snippet('function rememberCardPosition(', 'function resetCardPositions('),
     snippet('function resetCanvasCamera(', 'async function api('),
     snippet('function visibleThreads(', 'function persistedMessagesFor('),
     snippet('function sessionSignature(', 'function workspaceChoices('),
@@ -397,4 +398,15 @@ test('Shift clicks toggle selection without opening a different session; fit cov
   }
   await h.clickCard(cards[0], { shiftKey: true })
   assert.deepEqual([...h.state.selectedCardIds], [cards[1].id])
+})
+
+test('adding a fork keeps every displayed card and the camera fixed', () => {
+  const h = harness()
+  const before = new Map(h.state.canvasCards.map(card => [card.id, plain(card.position)]))
+  const camera = plain(h.state.canvasCamera)
+  h.state.workspace.threads.unshift(thread('new-child', 'root'))
+  h.context.invalidateCanvasGraph()
+  h.render()
+  for (const card of h.state.canvasCards) if (before.has(card.id)) assert.deepEqual(plain(card.position), before.get(card.id))
+  assert.deepEqual(plain(h.state.canvasCamera), camera)
 })

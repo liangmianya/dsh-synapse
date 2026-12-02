@@ -195,8 +195,7 @@ test('honors an in-memory dragged card position even far from the natural layout
 
 test('does not move later turns when an earlier card is dragged', async () => {
   const { conversationCards, state } = await loadConversationCards()
-  state.cardPositions.set('session-1:turn:1', { x: 1280, y: 1280 })
-  const cards = conversationCards([{
+  const threads = [{
     id: 'session-1', parentId: null, position: { x: 86, y: 82 },
     messages: [
       { kind: 'user', text: '第一个问题', sourceSeq: 1 },
@@ -204,7 +203,10 @@ test('does not move later turns when an earlier card is dragged', async () => {
       { kind: 'user', text: '第二个问题', sourceSeq: 3 },
       { kind: 'assistant', text: '第二个回答', sourceSeq: 4 },
     ],
-  }])
+  }]
+  for (const card of conversationCards(threads)) state.cardPositions.set(card.id, { ...card.position })
+  state.cardPositions.set('session-1:turn:1', { x: 1280, y: 1280 })
+  const cards = conversationCards(threads)
 
   assert.equal(cards[0].position.x, 1280)
   assert.equal(cards[1].position.x, 451)

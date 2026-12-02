@@ -184,10 +184,70 @@ test('regrouping a selected turn preserves the membership of existing unselected
   const workspace = { id: 'dsh:a', organization: { groups: [], cards: {}, sessions: {} } }
   const h = vm.createContext({ structuredClone,
     state: { workspace, organizationPending: 0, error: '' }, render() {}, invalidateCanvasGraph() {},
-    canvasGraphCache: { workspace, allById: new Map([['a:turn:0', { id: 'a:turn:0', groupId: null }], ['a:turn:2', { id: 'a:turn:2', groupId: null }]]) },
+    canvasGraphCache: { workspace, allById: new Map([['a:turn:0', { id: 'a:turn:0', groupId: null, position: { x: 86, y: 82 } }], ['a:turn:2', { id: 'a:turn:2', groupId: null, position: { x: 451, y: 82 } }]]) },
     api: async (path, options) => { request = JSON.parse(options.body); return { organization: workspace.organization } },
   })
   vm.runInContext(snippet('let organizationWriteQueue =', 'function newSessionOrganizationFields('), h)
   await h.saveOrganization({ cards: [{ id: 'a:turn:0', groupId: 'g' }] })
-  assert.deepEqual(request.cards, [{ id: 'a:turn:0', groupId: 'g' }, { id: 'a:turn:2', groupId: null }])
+  assert.deepEqual(request.cards, [{ id: 'a:turn:0', groupId: 'g' }, { id: 'a:turn:2', groupId: null, position: { x: 451, y: 82 } }])
+})
+
+test('assigning selected turns to a group preserves positions, branch lanes, camera and zoom', async () => {
+  const organization = { groups: [], cards: {}, sessions: {} }
+  const h = graphHarness(organization)
+  h.state.workspace.id = 'dsh:a'
+  h.state.zoom = .42
+  h.state.canvasCamera = { x: -200, y: 70 }
+  const threads = [thread('a', null, [{ kind: 'user', sourceSeq: 0 }, { kind: 'user', sourceSeq: 2 }]), thread('b', 'a')]
+  const before = h.conversationCards(threads)
+  h.canvasGraphCache = { allById: new Map(before.map(card => [card.id, card])) }
+  organization.groups.push({ id: 'g', title: '主题', position: { x: 9000, y: 100 } })
+  h.saveOrganization = async input => {
+    for (const card of input.cards) organization.cards[card.id] = { ...card }
+  }
+  h.render = () => { throw new Error('group assignment must not reframe the map') }
+  h.fitCanvasCards = h.render
+  vm.runInContext(snippet('async function assignCanvasGroup(', 'function openOrganizationDialog('), h)
+  await h.assignCanvasGroup(['a:turn:2', 'b:turn:0'], 'g')
+  const after = h.conversationCards(threads)
+  assert.deepEqual(plain(after.map(card => card.position)), plain(before.map(card => card.position)))
+  assert.ok(after[2].position.y > after[1].position.y)
+  assert.deepEqual(plain(h.state.canvasCamera), { x: -200, y: 70 })
+  assert.equal(h.state.zoom, .42)
+})
+
+test('a continuation follows its moved parent, avoids saved obstacles, and keeps its position when its source seq arrives', () => {
+  const organization = { groups: [{ id: 'g', title: '主题', position: { x: 86, y: 82 } }], cards: {
+    'a:turn:0': { groupId: 'g', position: { x: 1800, y: -200 } },
+    'obstacle:turn:0': { position: { x: 2165, y: -200 } },
+  }, sessions: {} }
+  const h = graphHarness(organization)
+  const threads = [thread('a'), thread('obstacle')]
+  const before = h.conversationCards(threads)
+  for (const card of before) h.state.cardPositions.set(card.id, { ...card.position })
+  const expected = h.firstAvailableCardPosition({ x: 2165, y: -200 }, before.map(card => card.position))
+  threads[0].messages.push({ kind: 'user', text: '继续', pending: true })
+  const pending = h.conversationCards(threads).find(card => card.turnIndex === 1)
+  assert.deepEqual(plain(pending.position), plain(expected))
+  assert.equal(pending.groupId, 'g')
+  h.state.cardPositions.set(pending.positionKey, { ...pending.position })
+  threads[0].messages[1] = { kind: 'user', sourceSeq: 100, text: '继续' }
+  const committed = h.conversationCards(threads)
+  assert.deepEqual(plain(committed.find(card => card.sourceSeq === 100).position), plain(pending.position))
+  for (const old of before) assert.deepEqual(plain(committed.find(card => card.id === old.id).position), plain(old.position))
+})
+
+test('automatic layout clears coordinates re-cached by the save completion render', async () => {
+  let renders = 0
+  const h = vm.createContext({
+    LEGACY_CARD_POSITIONS_KEY: 'legacy', localStorage: { removeItem() {} },
+    state: { workspace: { id: 'dsh:a', organization: { cards: { 'a:turn:0': { position: { x: 9000, y: 100 } } } } }, cardPositions: new Map([['a:turn:0', { x: 9000, y: 100 }]]) },
+    invalidateCanvasGraph() {}, persistCardPositions() {}, resetCanvasCamera() {}, render() { renders++ }, setError(error) { throw error },
+    saveOrganization: async () => { delete h.state.workspace.organization.cards['a:turn:0'].position; h.state.cardPositions.set('a:turn:0', { x: 9000, y: 100 }) },
+  })
+  vm.runInContext(snippet('function resetCardPositions()', 'function resetCanvasCamera()'), h)
+  h.resetCardPositions()
+  await Promise.resolve()
+  assert.equal(h.state.cardPositions.size, 0)
+  assert.equal(renders, 1)
 })
