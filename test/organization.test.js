@@ -333,6 +333,43 @@ test('automatic layout retains the extra column of an ungrouped turn and its des
   assert.equal(organization.cards['a:turn:2'].groupId, null)
 })
 
+test('layout keeps non-members outside a frame extended by later member turns, including selected-only layout', async () => {
+  for (const selectedOnly of [false, true]) {
+    const organization = { groups: [{ id: 'g', position: { x: 0, y: 0 } }], sessions: { a: { groupId: 'g' } }, cards: {
+      'a:turn:2': { groupId: null }, 'a:turn:4': { groupId: 'g' }, 'a:turn:6': { groupId: null },
+    } }
+    const h = graphHarness(organization)
+    const threads = [thread('a', null, [0, 2, 4, 6].map(sourceSeq => ({ kind: 'user', sourceSeq })))]
+    h.state.workspace.id = 'test'
+    h.state.selectedCardIds = new Set(selectedOnly ? ['a:turn:2', 'a:turn:6'] : [])
+    const setup = () => {
+      const cards = h.conversationCards(threads)
+      h.state.canvasCards = cards
+      h.canvasGraphCache = { allById: new Map(cards.map(card => [card.id, card])) }
+      return cards
+    }
+    const before = setup()
+    for (const card of before) h.state.cardPositions.set(card.id, { ...card.position })
+    Object.assign(h, { rememberCardPosition() {}, persistCardPositions() {}, render() {}, fitCanvasCards() {},
+      saveOrganization: async input => { for (const card of input.cards) organization.cards[card.id] = { ...organization.cards[card.id], ...plain(card) } } })
+    vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('function resetCardPositions()', 'function resetCanvasCamera()'), h)
+    await h.resetCardPositions()
+    let cards = setup()
+    const frame = h.canvasGroupBounds(cards)[0]
+    const outside = cards.filter(card => card.groupId === null)
+    for (const card of outside) assert.ok(card.position.x >= frame.right || card.position.y >= frame.bottom || card.position.y + 276 <= frame.top, JSON.stringify({ selectedOnly, card, frame }))
+    assert.ok(!h.overlapsCard(outside[0].position, outside[1].position))
+    if (selectedOnly) for (const card of cards.filter(card => card.groupId === 'g')) assert.deepEqual(plain(card.position), plain(before.find(old => old.id === card.id).position))
+    else {
+      assert.ok(outside.every(card => card.position.y === cards[0].position.y))
+      const first = plain(cards.map(card => card.position))
+      await h.resetCardPositions()
+      cards = setup()
+      assert.deepEqual(plain(cards.map(card => card.position)), first)
+    }
+  }
+})
+
 test('tree grid matches a multi-partition conversation: continuation first, forks reserve their whole subtree', async () => {
   const h = graphHarness({ groups: [], cards: {}, sessions: {} })
   const specs = [
@@ -355,7 +392,7 @@ test('tree grid matches a multi-partition conversation: continuation first, fork
   const fork = cards.splice(cards.findIndex(card => card.id === 'fork'), 1)[0]
   cards.unshift(fork)
   h.canvasGraphCache.allById = new Map(cards.map(card => [card.id, card]))
-  vm.runInContext(snippet('function resetCardPositions()', 'function resetCanvasCamera()'), h)
+  vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('function resetCardPositions()', 'function resetCanvasCamera()'), h)
   await h.resetCardPositions()
   for (const [id, , , column, row] of specs) {
     assert.deepEqual(writes.find(card => card.id === id).position, { x: 86 + column * 410, y: 82 + row * 380 }, id)

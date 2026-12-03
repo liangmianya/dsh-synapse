@@ -303,9 +303,7 @@ function resetCardPositions() {
       const descendants = children.get(card.id) ?? []
       for (let index = descendants.length - 1; index >= 0; index--) {
         const child = descendants[index]
-        // Ungrouped children keep the extra column used when leaving their parent's partition.
-        const outside = child.groupId === null && card.groupId != null ? 1 : 0
-        stack.push({ card: child, column: column + 1 + outside, newRow: index > 0 || child.dshThreadId !== card.dshThreadId })
+        stack.push({ card: child, column: column + 1, newRow: index > 0 || child.dshThreadId !== card.dshThreadId })
       }
     }
   }
@@ -316,6 +314,28 @@ function resetCardPositions() {
   while (updates.some(card => occupied.query({ left: card.position.x, right: card.position.x + CARD_WIDTH,
     top: card.position.y + offset, bottom: card.position.y + offset + CARD_HEIGHT }).length)) offset += rowStep
   for (const card of updates) card.position.y += offset
+  const updated = new Map(updates.map(card => [card.id, card]))
+  const arranged = all.map(card => ({ ...card, position: updated.get(card.id)?.position ?? card.position }))
+  const frames = canvasGroupBounds(arranged).filter(frame => frame.count)
+  const placed = new SynapseCache.RegionIndex()
+  for (const card of arranged) if (!ids.has(card.id) || card.groupId != null) placed.set(card)
+  for (const update of updates) {
+    const card = byId.get(update.id)
+    if (card.groupId != null) continue
+    const position = update.position
+    const parent = updated.get(card.parentId)
+    if (parent) position.x = Math.max(position.x, parent.position.x + CARD_WIDTH + 100)
+    // Rectangular frames can enclose non-members; use all final member positions, not just the parent.
+    while (true) {
+      const covered = frames.filter(frame => position.x < frame.right && position.x + CARD_WIDTH > frame.left
+        && position.y < frame.bottom && position.y + CARD_HEIGHT > frame.top)
+      const collisions = placed.query({ left: position.x, right: position.x + CARD_WIDTH, top: position.y, bottom: position.y + CARD_HEIGHT })
+      if (!covered.length && !collisions.length) break
+      const next = Math.max(...covered.map(frame => frame.right + 72), ...collisions.map(other => other.position.x + CARD_WIDTH + 100))
+      position.x += Math.max(1, Math.ceil((next - position.x) / (CARD_WIDTH + 100))) * (CARD_WIDTH + 100)
+    }
+    placed.set({ ...card, position })
+  }
   return saveOrganization({ cards: updates }).then(() => {
     if (state.workspace?.id !== workspaceId) return false
     for (const update of updates) rememberCardPosition(update.id, update.position, [canvasGraphCache?.allById.get(update.id)?.positionKey].filter(Boolean))
