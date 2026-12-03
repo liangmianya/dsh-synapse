@@ -240,19 +240,31 @@ test('a continuation follows its moved parent, avoids saved obstacles, and keeps
   for (const old of before) assert.deepEqual(plain(committed.find(card => card.id === old.id).position), plain(old.position))
 })
 
-test('automatic layout clears coordinates re-cached by the save completion render', async () => {
-  let renders = 0
-  const h = vm.createContext({
-    LEGACY_CARD_POSITIONS_KEY: 'legacy', localStorage: { removeItem() {} },
-    state: { workspace: { id: 'dsh:a', organization: { cards: { 'a:turn:0': { position: { x: 9000, y: 100 } } } } }, cardPositions: new Map([['a:turn:0', { x: 9000, y: 100 }]]) },
-    invalidateCanvasGraph() {}, persistCardPositions() {}, resetCanvasCamera() {}, render() { renders++ }, setError(error) { throw error },
-    saveOrganization: async () => { delete h.state.workspace.organization.cards['a:turn:0'].position; h.state.cardPositions.set('a:turn:0', { x: 9000, y: 100 }) },
-  })
-  vm.runInContext(snippet('function resetCardPositions()', 'function resetCanvasCamera()'), h)
-  h.resetCardPositions()
-  await Promise.resolve()
-  assert.equal(h.state.cardPositions.size, 0)
-  assert.equal(renders, 1)
+test('automatic layout packs groups separately, saves positions only and limits selected edits', async () => {
+  const org = { groups: [{ id: 'g', position: { x: 0, y: 0 } }, { id: 'h', position: { x: 0, y: 0 } }], sessions: { a: { groupId: 'g' }, b: { groupId: 'h' } }, cards: {} }
+  const h = graphHarness(org)
+  const threads = [thread('a', null, [{ kind: 'user', sourceSeq: 0 }, { kind: 'user', sourceSeq: 2 }]), thread('b')]
+  const cards = h.conversationCards(threads)
+  Object.assign(h.state.workspace, { id: 'test', threads })
+  Object.assign(h.state, { selectedCardIds: new Set(), canvasCards: cards })
+  let writes
+  Object.assign(h, { canvasGraphCache: { allById: new Map(cards.map(card => [card.id, card])) },
+    document: { querySelector: () => null }, rememberCardPosition() {}, persistCardPositions() {}, render() {}, fitCanvasCards() {},
+    saveOrganization: async input => { writes = plain(input.cards) } })
+  vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('function resetCardPositions()', 'function resetCanvasCamera()'), h)
+  await h.resetCardPositions()
+  assert.equal(writes.length, 3)
+  assert.ok(writes.every(card => Object.keys(card).sort().join() === 'id,position'))
+  const placed = cards.map(card => ({ ...card, position: writes.find(update => update.id === card.id).position }))
+  const [g, other] = h.canvasGroupBounds(placed)
+  assert.ok(g.right <= other.left || other.right <= g.left || g.bottom <= other.top || other.bottom <= g.top)
+  assert.equal(placed[1].position.x - placed[0].position.x, 365)
+  assert.equal(placed[1].position.y, placed[0].position.y)
+  h.state.selectedCardIds.add(cards[0].id)
+  await h.resetCardPositions()
+  assert.deepEqual(writes.map(card => card.id), [cards[0].id])
+  h.state.draft = { kind: 'branch' }
+  await assert.rejects(h.resetCardPositions(), /草稿/)
 })
 
 function branchDraftHarness() {
@@ -316,7 +328,7 @@ test('fork submission saves the inherited, overridden or explicitly empty group 
   }
 })
 
-test('plus and fork use fixed offsets regardless of occupied slots or which draft was opened first', () => {
+test('plus stays right while fork appends below the occupied right column', () => {
   const h = graphHarness({ groups: [], cards: {}, sessions: {} })
   vm.runInContext(snippet('function draftPlacement(', 'function draftCard('), h)
   const parent = { id: 'p', dshThreadId: 't', position: { x: 100, y: 200 } }
@@ -326,13 +338,13 @@ test('plus and fork use fixed offsets regardless of occupied slots or which draf
     { id: 'distant', parentId: null, position: { x: 465, y: 9000 } },
   ]
   h.state.draft = { kind: 'branch', parentId: 't', anchorId: 'p' }
-  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 465, y: 518 })
+  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 465, y: 9318 })
   h.state.draft.position = { x: 800, y: -100 }
   assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 800, y: -100 })
   h.state.draft = { kind: 'continue', parentId: 't', anchorId: 'p' }
   assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 465, y: 200 })
   h.state.draft = { kind: 'branch', parentId: 't', anchorId: 'p' }
-  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 465, y: 518 })
+  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 465, y: 9318 })
 })
 
 test('a fork keeps its first-card position through pending and durable turn IDs, while explicit card moves take precedence', () => {

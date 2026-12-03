@@ -264,25 +264,64 @@ function rememberCardPosition(cardId, position, aliases = []) {
 }
 
 function resetCardPositions() {
-  const workspaceId = state.workspace?.id
-  invalidateCanvasGraph()
-  state.cardPositions.clear()
-  persistCardPositions()
-  try {
-    localStorage.removeItem(LEGACY_CARD_POSITIONS_KEY)
-    localStorage.removeItem('dsh-synapse:card-positions:v2')
-  } catch { /* Private browsing may disable local storage. */ }
-  if ([...Object.values(state.workspace?.organization?.cards ?? {}), ...Object.values(state.workspace?.organization?.sessions ?? {})].some(item => item.position)) {
-    void saveOrganization({ resetPositions: true }).then(() => {
-      if (state.workspace?.id === workspaceId) {
-        state.cardPositions.clear()
-        persistCardPositions()
-        invalidateCanvasGraph()
-        resetCanvasCamera()
-        render()
-      }
-    }).catch(setError)
+  if (!state.workspace || !canvasGraphCache || state.organizationPending) return Promise.resolve(false)
+  if (state.draft) return Promise.reject(new Error('请先完成或取消草稿，再自动排版'))
+  const workspaceId = state.workspace.id
+  const selectedOnly = state.selectedCardIds.size > 0
+  const ids = new Set(selectedOnly ? state.selectedCardIds : (state.canvasCards ?? []).map(card => card.id))
+  const all = [...canvasGraphCache.allById.values()].filter(card => !card.hidden)
+  const targets = all.filter(card => ids.has(card.id))
+  if (!targets.length) return Promise.resolve(false)
+  if (targets.some(card => card.questionMessage?.pending)) return Promise.reject(new Error('请等待消息提交后再自动排版'))
+  const partitions = new Map()
+  for (const card of targets) {
+    const key = card.groupId ?? null
+    if (!partitions.has(key)) partitions.set(key, [])
+    partitions.get(key).push(card)
   }
+  // Lay out each partition independently so global session lanes cannot stretch its frame across other groups.
+  const blocks = [...partitions.values()].map(members => {
+    const memberIds = new Set(members.map(card => card.id))
+    const threadIds = new Set(members.map(card => card.dshThreadId))
+    const cards = members.map(card => ({ ...card, position: { ...card.position }, positionLocked: false,
+      parentId: memberIds.has(card.parentId) ? card.parentId : null }))
+    const threads = state.workspace.threads.filter(thread => threadIds.has(thread.id))
+      .map(thread => ({ ...thread, parentId: threadIds.has(thread.parentId) ? thread.parentId : null }))
+    layoutConversationGraph(cards, threads)
+    const left = Math.min(...cards.map(card => card.position.x)), top = Math.min(...cards.map(card => card.position.y))
+    const width = Math.max(...cards.map(card => card.position.x)) - left + CARD_WIDTH + 56
+    const height = Math.max(...cards.map(card => card.position.y)) - top + CARD_HEIGHT + 92
+    return { cards, left, top, width, height }
+  })
+  const viewport = document.querySelector('.canvas-viewport')?.getBoundingClientRect()
+  const aspect = viewport?.height > 0 ? viewport.width / viewport.height : 1.6
+  const rowWidth = Math.max(...blocks.map(block => block.width), Math.sqrt(blocks.reduce((sum, block) => sum + block.width * block.height, 0) * aspect))
+  const origin = selectedOnly ? { x: Math.min(...targets.map(card => card.position.x)) - 28, y: Math.min(...targets.map(card => card.position.y)) - 64 } : { x: 58, y: 18 }
+  const fixed = all.filter(card => !ids.has(card.id))
+  const movingGroups = new Set(targets.map(card => card.groupId))
+  const obstacles = fixed.map(card => ({ left: card.position.x, top: card.position.y, right: card.position.x + CARD_WIDTH, bottom: card.position.y + CARD_HEIGHT }))
+  for (const group of canvasGroupBounds(fixed)) if (group.count && !movingGroups.has(group.id)) obstacles.push(group)
+  let x = origin.x, y = origin.y, rowHeight = 0
+  const updates = []
+  for (const block of blocks) {
+    if (x > origin.x && x + block.width > origin.x + rowWidth) { x = origin.x; y += rowHeight + 84; rowHeight = 0 }
+    while (true) {
+      const collisions = obstacles.filter(other => x < other.right && x + block.width > other.left && y < other.bottom && y + block.height > other.top)
+      if (!collisions.length) break
+      y = Math.max(...collisions.map(other => other.bottom)) + 84
+    }
+    for (const card of block.cards) updates.push({ id: card.id, position: { x: x + 28 + card.position.x - block.left, y: y + 64 + card.position.y - block.top } })
+    obstacles.push({ left: x, top: y, right: x + block.width, bottom: y + block.height })
+    x += block.width + 84
+    rowHeight = Math.max(rowHeight, block.height)
+  }
+  return saveOrganization({ cards: updates }).then(() => {
+    if (state.workspace?.id !== workspaceId) return false
+    for (const update of updates) rememberCardPosition(update.id, update.position, [canvasGraphCache?.allById.get(update.id)?.positionKey].filter(Boolean))
+    persistCardPositions()
+    if (!state.dragging && !state.canvasGesture) { render(); fitCanvasCards(selectedOnly) }
+    return true
+  })
 }
 
 function resetCanvasCamera() {
@@ -1671,7 +1710,7 @@ let activeCanvasMenu = null
 
 function canvasMenuOptions(kind) {
   if (kind === 'more') return [
-    { action: 'layout', label: '自动整理卡片', disabled: state.workspace === null || (state.canvasCards?.length ?? 0) === 0 },
+    { action: 'layout', label: '自动整理卡片', disabled: state.workspace === null || Boolean(state.draft) || Boolean(state.organizationPending) || (state.canvasCards?.length ?? 0) === 0 },
     { action: 'shortcut-help', label: '快捷键帮助', shortcut: '?' },
   ]
   if (kind === 'zoom') return [
@@ -1741,11 +1780,7 @@ function performCanvasAction(action) {
     case 'focus-active': focusActiveCard({ preferSelection: true }); break
     case 'shortcut-help': openShortcutHelp(); break
     case 'layout':
-      if (state.workspace !== null) {
-        resetCardPositions()
-        resetCanvasCamera()
-        render()
-      }
+      void resetCardPositions().catch(setError)
       break
     default: return false
   }
@@ -2046,8 +2081,16 @@ function draftPlacement(cards) {
     ? cards.filter(card => card.dshThreadId === draft.parentId).at(-1)
     : cards.find(card => card.id === draft.anchorId)
   if (parent === undefined) return null
-  return { parent, position: draft.position ?? { x: parent.position.x + 365,
-    y: parent.position.y + (draft.kind === 'branch' ? CARD_HEIGHT + CARD_GAP_Y : 0) } }
+  const position = { x: parent.position.x + 365, y: parent.position.y }
+  if (draft.kind === 'branch') {
+    position.y += CARD_HEIGHT + CARD_GAP_Y
+    for (const card of cards) {
+      if (!card.hidden && Math.abs(card.position.x - position.x) < CARD_WIDTH && card.position.y + CARD_HEIGHT > position.y) {
+        position.y = card.position.y + CARD_HEIGHT + CARD_GAP_Y
+      }
+    }
+  }
+  return { parent, position: draft.position ?? position }
 }
 
 function draftCard(cards) {
@@ -2429,7 +2472,7 @@ function syncCanvasGroups() {
 function organizationToolbar() {
   const count = state.selectedCardIds.size
   const removed = Object.values(state.workspace?.organization?.cards ?? {}).filter(card => card.hidden).length
-  return `<div class="canvas-organization-toolbar canvas-controls canvas-control-group" data-morph-key="organization-toolbar" aria-label="卡片分类操作"><span role="status" aria-live="polite">${count ? `已选 ${count} 张` : '框选卡片后分类'}</span><button type="button" data-action="edit-organization" data-kind="create" ${!count || state.organizationPending ? 'disabled' : ''}>新建分区</button><button type="button" data-action="edit-organization" data-kind="assign" ${!count || !state.workspace?.organization?.groups.length || state.organizationPending ? 'disabled' : ''}>加入分区</button><button type="button" data-action="edit-organization" data-kind="remove" ${!count || state.organizationPending ? 'disabled' : ''}>移出分区</button><button type="button" data-action="edit-organization" data-kind="tags" ${!count || state.organizationPending ? 'disabled' : ''}>标签</button>${removed ? `<button type="button" data-action="restore-cards" ${state.organizationPending ? 'disabled' : ''} title="恢复此工作区全部移出的卡片">恢复移出卡片（${removed}）</button>` : ''}</div>`
+  return `<div class="canvas-organization-toolbar canvas-controls canvas-control-group" data-morph-key="organization-toolbar" aria-label="卡片分类操作"><span role="status" aria-live="polite">${count ? `已选 ${count} 张` : '框选卡片后分类'}</span><button type="button" data-action="layout" title="${count ? '只排版选中卡片，保留其他位置' : '排版当前地图，分区分别整理'}" ${state.draft || state.organizationPending || !(state.canvasCards?.length) ? 'disabled' : ''}>${count ? '排版选中' : '自动排版'}</button><button type="button" data-action="edit-organization" data-kind="create" ${!count || state.organizationPending ? 'disabled' : ''}>新建分区</button><button type="button" data-action="edit-organization" data-kind="assign" ${!count || !state.workspace?.organization?.groups.length || state.organizationPending ? 'disabled' : ''}>加入分区</button><button type="button" data-action="edit-organization" data-kind="remove" ${!count || state.organizationPending ? 'disabled' : ''}>移出分区</button><button type="button" data-action="edit-organization" data-kind="tags" ${!count || state.organizationPending ? 'disabled' : ''}>标签</button>${removed ? `<button type="button" data-action="restore-cards" ${state.organizationPending ? 'disabled' : ''} title="恢复此工作区全部移出的卡片">恢复移出卡片（${removed}）</button>` : ''}</div>`
 }
 
 function syncOrganizationToolbar() {

@@ -75,7 +75,7 @@ function harness(kind = 'zoom') {
     fitCanvasCards: selected => calls.push(['fit', Boolean(selected)]),
     focusActiveCard: () => calls.push(['focus']),
     openShortcutHelp: () => calls.push(['help']),
-    resetCardPositions: () => calls.push(['positions']),
+    resetCardPositions: async () => calls.push(['positions']),
     resetCanvasCamera: () => calls.push(['camera']),
     render: () => calls.push(['render']),
     setError: error => { throw error },
@@ -150,7 +150,7 @@ test('outside pointerdown closes the menu without taking focus back', () => {
   assert.equal(h.document.activeElement, focused)
   h.open()
   h.choose(0)
-  assert.deepEqual(h.calls, [['positions'], ['camera'], ['render']])
+  assert.deepEqual(h.calls, [['positions']])
 })
 
 test('zoom label updates preserve the menu arrow and announce the new value', () => {
