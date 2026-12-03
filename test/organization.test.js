@@ -550,7 +550,7 @@ test('fork submission retains the displayed draft position rather than recomputi
   assert.deepEqual(plain(h.state.pendingReplies.get('session-child').position), { x: 451, y: 400 })
 })
 
-test('plus stays right while fork appends below the occupied right column', () => {
+test('fork drafts append below direct children without following unrelated cards down the column', () => {
   const h = graphHarness({ groups: [], cards: {}, sessions: {} })
   vm.runInContext(snippet('function draftPlacement(', 'function draftCard('), h)
   const parent = { id: 'p', dshThreadId: 't', position: { x: 100, y: 200 } }
@@ -558,15 +558,16 @@ test('plus stays right while fork appends below the occupied right column', () =
     { id: 'continue', parentId: 'p', position: { x: 510, y: 200 } },
     { id: 'fork', parentId: 'p', position: { x: 510, y: 518 } },
     { id: 'distant', parentId: null, position: { x: 510, y: 9000 } },
+    { id: 'descendant', parentId: 'fork', position: { x: 510, y: 6000 } },
   ]
   h.state.draft = { kind: 'branch', parentId: 't', anchorId: 'p' }
-  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 510, y: 9318 })
+  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 510, y: 836 })
   h.state.draft.position = { x: 800, y: -100 }
   assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 800, y: -100 })
   h.state.draft = { kind: 'continue', parentId: 't', anchorId: 'p' }
   assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 510, y: 200 })
   h.state.draft = { kind: 'branch', parentId: 't', anchorId: 'p' }
-  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 510, y: 9318 })
+  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 510, y: 836 })
 })
 
 test('a fork keeps its first-card position through pending and durable turn IDs, while explicit card moves take precedence', () => {

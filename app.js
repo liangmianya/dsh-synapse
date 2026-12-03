@@ -2119,7 +2119,7 @@ function draftPlacement(cards) {
   if (draft.kind === 'branch') {
     position.y += CARD_HEIGHT + CARD_GAP_Y
     for (const card of cards) {
-      if (Math.abs(card.position.x - position.x) < CARD_WIDTH && card.position.y + CARD_HEIGHT > position.y) {
+      if (card.parentId === parent.id && Math.abs(card.position.x - position.x) < CARD_WIDTH && card.position.y + CARD_HEIGHT > position.y) {
         position.y = card.position.y + CARD_HEIGHT + CARD_GAP_Y
       }
     }
