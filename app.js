@@ -704,7 +704,9 @@ function openContinue(parent, anchorId = undefined, text = '') {
   if (parent.dshSessionId === null) return setError('该节点没有关联的 DSH 会话')
   state.activeId = parent.id
   state.quickPhraseEditorOpen = false
-  state.draft = { kind: 'continue', parentId: parent.id, anchorId, text, sending: false }
+  const cards = state.canvasCards ?? conversationCards(state.workspace?.threads ?? [parent])
+  const source = cards.find(card => card.id === anchorId) ?? cards.filter(card => card.dshThreadId === parent.id).at(-1)
+  state.draft = { kind: 'continue', parentId: parent.id, anchorId, groupId: source?.groupId ?? '', text, sending: false }
   render()
   window.setTimeout(focusDraftInput, 0)
 }
@@ -720,15 +722,15 @@ function openBranch(parent, atSeq = undefined, anchorId = undefined) {
   window.setTimeout(focusDraftInput, 0)
 }
 
-async function sendMessage(thread, text, position = undefined) {
+async function sendMessage(thread, text, position = undefined, groupId = undefined) {
   if (thread.dshSessionId === null) throw new Error('该节点没有关联的 DSH 会话')
   if (state.pendingReplies.has(thread.dshSessionId)) throw new Error('该会话正在回复，请稍后再发送')
+  const turnIndex = messagesFor(thread, false).filter(message => message.kind === 'user').length
   if (position) {
-    const turnIndex = messagesFor(thread, false).filter(message => message.kind === 'user').length
     rememberCardPosition(`${thread.id}:turn-index:${turnIndex}`, position)
     persistCardPositions()
   }
-  state.pendingReplies.set(thread.dshSessionId, { text, at: Date.now(), ...(position ? { position } : {}) })
+  state.pendingReplies.set(thread.dshSessionId, { text, at: Date.now(), turnIndex, ...(position ? { position } : {}), ...(groupId !== undefined ? { groupId } : {}) })
   invalidateCanvasGraph()
   state.error = ''
   render()
@@ -770,7 +772,7 @@ async function submitDraft() {
     if (parent === undefined) throw new Error('来源会话不存在')
     if (draft.kind === 'continue') {
       state.draft = null
-      await sendMessage(parent, text, draftPosition)
+      await sendMessage(parent, text, draftPosition, draft.groupId === undefined ? undefined : draft.groupId || null)
       return
     }
     const sourceCards = conversationCards(state.workspace.threads)
@@ -833,8 +835,10 @@ function settlePendingReply(thread, messages) {
   if (pending === undefined) return false
   const userIndex = pendingUserIndex(messages, pending)
   if (userIndex === -1 || !messages.slice(userIndex + 1).some(message => message.kind === 'error' || message.kind === 'assistant' && message.text?.trim())) return false
-  if (pending.position && Number.isInteger(messages[userIndex].sourceSeq)) {
-    void saveOrganization({ cards: [{ id: `${thread.id}:turn:${messages[userIndex].sourceSeq}`, position: pending.position }] }).catch(setError)
+  if ((pending.position || Object.hasOwn(pending, 'groupId')) && Number.isInteger(messages[userIndex].sourceSeq)) {
+    void saveOrganization({ cards: [{ id: `${thread.id}:turn:${messages[userIndex].sourceSeq}`,
+      ...(pending.position ? { position: pending.position } : {}),
+      ...(Object.hasOwn(pending, 'groupId') ? { groupId: pending.groupId } : {}) }] }).catch(setError)
   }
   state.pendingReplies.delete(thread.dshSessionId)
   return true
@@ -1144,7 +1148,9 @@ function organizeConversationCards(cards, threads) {
       const stored = organization.cards[item.id] ?? {}
       const defaults = organization.sessions[sessions.get(item.dshThreadId)] ?? {}
       const parent = byId.get(item.parentId)
+      const pending = state.pendingReplies?.get(sessions.get(item.dshThreadId))
       item.groupId = Object.hasOwn(stored, 'groupId') ? stored.groupId
+        : pending?.turnIndex === item.turnIndex && Object.hasOwn(pending, 'groupId') ? pending.groupId
         : item.turnIndex > 0 && parent ? parent.groupId : Object.hasOwn(defaults, 'groupId') ? defaults.groupId : parent?.groupId ?? null
       if (!groupIds.has(item.groupId)) item.groupId = null
       item.hidden = stored.hidden === true
@@ -2110,7 +2116,7 @@ function draftCard(cards) {
   return `<article class="thread-card draft-card" data-card-id="draft" style="left:${placement.position.x}px;top:${placement.position.y}px;--thread-color:#3478f6">
     <button class="node-handle" data-drag-card="draft" aria-label="拖动草稿" title="拖动草稿"></button>
     <div class="thread-card-head" data-card-drag-title><span class="topic-dot"></span><strong>${continuing ? '新的追问' : '新的分支'}</strong></div>
-    <form class="draft-branch-form" data-draft data-morph-key="draft:${draft.kind}:${escapeHtml(draft.parentId ?? '')}:${escapeHtml(draft.anchorId ?? '')}">${draftQuickPhrases(draft)}${continuing ? '' : `<div class="draft-organization">${draftGroupField(draft)}</div>`}<textarea maxlength="4000" placeholder="${continuing ? '输入追问' : '输入这个分支的新问题'}" ${draft.sending ? 'disabled' : ''}>${escapeHtml(draft.text)}</textarea>${draftActions(draft)}</form>
+    <form class="draft-branch-form" data-draft data-morph-key="draft:${draft.kind}:${escapeHtml(draft.parentId ?? '')}:${escapeHtml(draft.anchorId ?? '')}">${draftQuickPhrases(draft)}<div class="draft-organization">${draftGroupField(draft)}</div><textarea maxlength="4000" placeholder="${continuing ? '输入追问' : '输入这个分支的新问题'}" ${draft.sending ? 'disabled' : ''}>${escapeHtml(draft.text)}</textarea>${draftActions(draft)}</form>
   </article>`
 }
 
@@ -2438,7 +2444,7 @@ function newSessionOrganizationFields(draft) {
 
 function draftGroupField(draft) {
   const groups = state.workspace?.organization?.groups ?? []
-  return `<label>分区${styledSelect({ id: 'draft-group', label: draft.kind === 'branch' ? '新分支分区' : '新会话分区',
+  return `<label>分区${styledSelect({ id: 'draft-group', label: draft.kind === 'branch' ? '新分支分区' : draft.kind === 'continue' ? '追问分区' : '新会话分区',
     value: draft.groupId ?? '', options: [{ value: '', label: '未分区' }, ...groups.map(group => ({ value: group.id, label: group.title }))],
     disabled: draft.sending, attributes: 'data-draft-group' })}</label>`
 }

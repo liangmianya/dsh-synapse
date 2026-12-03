@@ -370,6 +370,42 @@ test('new branch selector defaults to the source card group, supports no group, 
   assert.match(h.draftGroupField(h.state.draft), /disabled/)
 })
 
+test('follow-up selector inherits its source group and submits an explicit different or empty group', async () => {
+  for (const choice of ['g1', '']) {
+    const { h, parent, cards, change } = branchDraftHarness()
+    h.state.canvasCards = cards
+    vm.runInContext(snippet('function openContinue(', 'function openBranch('), h)
+    h.openContinue(parent, 'parent:turn:2')
+    assert.equal(h.state.draft.groupId, 'g2')
+    assert.match(h.draftCard(cards), /aria-label="追问分区：其他分区"/)
+    change(choice)
+    let sent
+    h.sendMessage = async (...args) => { sent = args }
+    h.state.draft.text = '追问'
+    await h.submitDraft()
+    assert.equal(sent[3], choice || null)
+  }
+})
+
+test('pending follow-up applies its selected group only to the new turn and saves it under the durable ID', async () => {
+  for (const groupId of ['g2', null]) {
+    const h = graphHarness({ groups: [{ id: 'g1' }, { id: 'g2' }], sessions: { a: { groupId: 'g1' } }, cards: {} })
+    const parent = thread('a')
+    const writes = []
+    Object.assign(h.state, { pendingReplies: new Map(), error: '' })
+    Object.assign(h, { Date, rememberCardPosition() {}, persistCardPositions() {}, invalidateCanvasGraph() {}, render() {},
+      dshRpc: async () => {}, loadThreadHistory: async () => {}, saveOrganization: async input => writes.push(plain(input)), setError(error) { throw error } })
+    vm.runInContext(snippet('async function sendMessage(', 'async function submitDraft()') + snippet('function pendingUserIndex(', 'function messagesFor('), h)
+    await h.sendMessage(parent, '追问', undefined, groupId)
+    parent.messages.push({ kind: 'user', sourceSeq: 42, text: '追问', at: new Date().toISOString() })
+    const cards = h.conversationCards([parent])
+    assert.equal(cards[0].groupId, 'g1')
+    assert.equal(cards[1].groupId, groupId)
+    assert.equal(h.settlePendingReply(parent, [...parent.messages, { kind: 'assistant', text: '回复' }]), true)
+    assert.deepEqual(writes, [{ cards: [{ id: 'a:turn:42', groupId }] }])
+  }
+})
+
 test('fork submission saves the inherited, overridden or explicitly empty group selection', async () => {
   for (const selected of [undefined, 'g2', '']) {
     const { h, parent, writes, change } = branchDraftHarness()
