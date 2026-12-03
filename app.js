@@ -340,7 +340,7 @@ function resetCardPositions({ automatic = false } = {}) {
     if (state.workspace?.id !== workspaceId) return false
     for (const update of updates) rememberCardPosition(update.id, update.position, [canvasGraphCache?.allById.get(update.id)?.positionKey].filter(Boolean))
     persistCardPositions()
-    if (!state.dragging && !state.canvasGesture) { render(); fitCanvasCards(selectedOnly) }
+    if (!state.dragging && !state.canvasGesture) { render(); if (!automatic) fitCanvasCards(selectedOnly) }
     return true
   })
 }

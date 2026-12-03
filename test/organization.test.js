@@ -303,8 +303,15 @@ test('automatic layout aligns the conversation tree, saves positions only and li
   h.state.selectedCardIds.add(cards[0].id)
   await h.resetCardPositions()
   assert.deepEqual(writes.map(card => card.id), [cards[0].id])
+  h.state.zoom = .41
+  h.state.canvasCamera = { x: -700, y: 240 }
+  h.fitCanvasCards = () => { h.state.zoom = .2; h.state.canvasCamera = { x: 0, y: 0 } }
   await h.resetCardPositions({ automatic: true })
   assert.equal(writes.length, 3)
+  assert.equal(h.state.zoom, .41)
+  assert.deepEqual(plain(h.state.canvasCamera), { x: -700, y: 240 })
+  await h.resetCardPositions()
+  assert.equal(h.state.zoom, .2)
   h.state.draft = { kind: 'branch' }
   await assert.rejects(h.resetCardPositions(), /草稿/)
 })
