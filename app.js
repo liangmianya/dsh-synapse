@@ -1033,14 +1033,23 @@ function conversationCards(threads) {
       const errors = []
       const turnMessages = [question]
       let processCount = 0
+      const processCounts = { external: 0, local: 0, internal: 0, unknown: 0 }
+      const processIds = new Set()
       for (let replyIndex = messageIndex + 1; replyIndex < messages.length; replyIndex++) {
         const reply = messages[replyIndex]
         if (reply.kind === 'user') break
         turnMessages.push(reply)
         if (reply.kind === 'assistant') replies.push(reply)
         if (reply.kind === 'error') errors.push(reply)
-        if (Array.isArray(reply.process)) processCount += reply.process.length
-        else if (reply.kind === 'tool') processCount += 1
+        if (Array.isArray(reply.process)) {
+          for (const entry of reply.process) {
+            if (entry.callId && processIds.has(entry.callId)) continue
+            if (entry.callId) processIds.add(entry.callId)
+            processCount += 1
+            processCounts[globalThis.SynapseReviews?.toolKind?.(entry.name)?.group ?? 'unknown'] += 1
+          }
+        }
+        else if (reply.kind === 'tool') { processCount += 1; processCounts.unknown += 1 }
       }
       const answer = replies.findLast(reply => reply.text?.trim()) ?? null
       const error = errors.at(-1) ?? null
@@ -1069,6 +1078,7 @@ function conversationCards(threads) {
         answer,
         error,
         processCount,
+        processCounts,
       })
     }
     const liveReply = state.liveReplies.get(thread.dshSessionId)
@@ -1297,7 +1307,7 @@ function conversationCard(card, graph, overview = false) {
     <button class="node-handle" data-drag-card="${card.id}" aria-label="拖动 ${escapeHtml(question)}" title="拖动卡片"></button>
     ${continueButton}${foldButton}${branchButton}
     <div class="thread-card-head" data-card-drag-title><span class="topic-dot"></span><button class="thread-title" data-action="select-card" data-thread="${card.dshThreadId}" data-card="${escapeHtml(card.id)}" title="单击阅读 · 拖动移动 · 双击查看完整会话：${escapeHtml(question)}">${escapeHtml(question)}</button></div>
-    <div class="thread-meta"><span>${source}</span><span>第 ${card.turnIndex + 1} 轮</span>${card.error === null ? '' : '<span class="card-error-status">失败</span>'}${card.processCount > 0 ? `<span class="card-process-count">工具 ${card.processCount}</span>` : ''}</div>
+    <div class="thread-meta"><span>${source}</span><span>第 ${card.turnIndex + 1} 轮</span>${card.error === null ? '' : '<span class="card-error-status">失败</span>'}${card.processCounts?.external > 0 ? `<span class="card-process-count">外部连接 ${card.processCounts.external}</span>` : ''}${card.processCounts?.local > 0 ? `<span class="card-process-count">本地执行 ${card.processCounts.local}</span>` : ''}${card.processCounts?.unknown > 0 ? `<span class="card-process-count">待识别 ${card.processCounts.unknown}</span>` : ''}</div>
     <div class="thread-answer">${faceAnswer}${card.error === null ? '' : `<p class="thread-answer-error">本轮失败：${escapeHtml(String(card.error.text ?? '').slice(0, 300))}</p>`}</div>
     <footer><button data-action="show-thread" data-thread="${card.dshThreadId}" data-card="${escapeHtml(card.id)}" title="查看完整会话" aria-label="查看完整会话"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 8.5 8 2.5l6 6V13.5a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5Z"/><path d="M6.2 14v-3.6a1.8 1.8 0 0 1 3.6 0V14" /></svg>详情</button><button data-action="open-dsh" data-thread="${card.dshThreadId}" data-seq="${Number.isInteger(card.sourceSeq) ? card.sourceSeq : ''}" title="在 DSH 中打开" aria-label="在 DSH 中打开"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5H4.5A1.5 1.5 0 0 0 3 5v6.5A1.5 1.5 0 0 0 4.5 13H11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M9.5 3.5h3v3M12.4 3.6 7.5 8.5"/></svg>DSH</button><button data-action="archive-thread" data-thread="${card.dshThreadId}" title="归档此会话" aria-label="归档此会话"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5h11M5.5 7v5.5a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1V7"/><path d="M4 5 5 2.8a.7.7 0 0 1 .6-.4h4.8a.7.7 0 0 1 .6.4L12 5M6 9.5h4"/></svg>归档</button></footer>
   </article>`
@@ -2269,7 +2279,7 @@ function renderCanvas() {
   const focusedThread = threads.find(thread => thread.id === state.focusedThreadId)
   const focusLabel = focusedThread === undefined ? '' : `<div class="canvas-focus-label" title="${escapeHtml(threadListTitle(focusedThread))}"><strong>聚焦：${escapeHtml(threadListTitle(focusedThread))}</strong><span>含派生分支</span></div>`
   const focusEmpty = focusedThread !== undefined && cards.length === 0 ? '<div class="canvas-focus-empty">该会话及其分支还没有可显示的对话。</div>' : ''
-  const canvasTopControls = `<div class="canvas-controls canvas-top-controls" data-morph-key="canvas-top-controls">${canvasScopeControls(threads)}
+  const canvasTopControls = `<div class="canvas-controls canvas-top-controls" data-morph-key="canvas-top-controls">${canvasScopeControls(threads)}<button type="button" data-action="reviews">错误集</button>
     <button type="button" class="canvas-more-button" data-morph-key="canvas-more-menu" data-canvas-menu="more" title="更多画布操作" aria-label="更多画布操作" aria-haspopup="menu" aria-controls="synapse-canvas-more-menu" aria-expanded="${activeCanvasMenu?.kind === 'more'}"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="3" cy="8" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="13" cy="8" r=".8"/></svg></button></div>`
   return `<section class="canvas-view" data-morph-key="canvas">${canvasTopControls}<div class="canvas-viewport" tabindex="0" role="region" aria-label="会话地图，按问号查看快捷键"><div class="canvas-content" style="transform:translate(${state.canvasCamera.x}px, ${state.canvasCamera.y}px) scale(${state.zoom})"><svg class="connectors" data-morph-key="links:${escapeHtml(state.workspace?.id ?? '')}" data-region-layer></svg><div class="cards-layer" data-morph-key="cards:${escapeHtml(state.workspace?.id ?? '')}" data-region-layer></div></div></div>${focusLabel}${focusEmpty}<div class="region-status" role="status" hidden><i aria-hidden="true"></i><span></span><button type="button" data-action="retry-bodies" hidden>重试</button></div>${canvasBottomControls()}${inspector}</section>`
 }
@@ -2302,9 +2312,9 @@ function threadMessage(thread, message) {
   const fold = collapsible ? `<button class="message-fold" data-action="toggle-message" data-message="${escapeHtml(messageId)}" aria-label="${expanded ? '收起过程记录' : '展开过程记录'}" title="${expanded ? '收起' : '展开'}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></button>` : ''
   const process = Array.isArray(message.process) && message.process.length > 0 ? message.process : null
   const body = message.pending && message.text === '' ? '<p class="message-streaming"><span class="streaming-dot"></span>正在回复</p>'
-    : `${collapsible && !expanded ? `<p class="message-summary">${escapeHtml(processSummary(message.text))}</p>` : renderMarkdown(message.text, !message.pending)}${message.pending ? '<p class="message-streaming"><span class="streaming-dot"></span>正在回复</p>' : ''}${process === null ? '' : processRecords(process, messageId)}${bodyNotice(thread, message)}`
+    : `${collapsible && !expanded ? `<p class="message-summary">${escapeHtml(processSummary(message.text))}</p>` : renderMarkdown(message.text, !message.pending)}${message.pending ? '<p class="message-streaming"><span class="streaming-dot"></span>正在回复</p>' : ''}${process === null ? '' : processGroups(process, messageId, { threadId: thread.id, sourceSeq: message.sourceSeq })}${bodyNotice(thread, message)}`
   const avatar = isUser ? '' : '<span class="message-avatar" aria-hidden="true"></span>'
-  return `<article class="message message-${message.kind}${message.pending ? ' message-pending' : ''}${collapsible ? ' message-collapsible' : ''}${expanded ? ' expanded' : ''}" data-message-seq="${Number.isInteger(message.sourceSeq) ? message.sourceSeq : ''}"><header>${avatar}<span class="message-role">${label}</span><time>${formatTime(message.at)}</time>${branch}${fold}</header><div class="message-body">${body}</div></article>`
+  return `<article class="message message-${message.kind}${message.pending ? ' message-pending' : ''}${collapsible ? ' message-collapsible' : ''}${expanded ? ' expanded' : ''}" data-message-seq="${Number.isInteger(message.sourceSeq) ? message.sourceSeq : ''}"><header>${avatar}<span class="message-role">${label}</span><time>${formatTime(message.at)}</time>${branch}${globalThis.SynapseReviews?.button(thread, message) ?? ''}${fold}</header><div class="message-body">${message.kind === 'assistant' ? reasoningRecords([message], messageId, thread.id) : ''}${body}</div></article>`
 }
 
 /**
@@ -2322,7 +2332,7 @@ function processState(entry) {
   return entry.result === null || entry.result === undefined ? 'pending' : 'done'
 }
 
-function processRecords(process, messageId) {
+function processRecords(process, messageId, target = {}) {
   const key = `${messageId}:process`
   const expanded = state.expandedMessageIds.has(key)
   const entries = expanded ? process.slice(0, 12).map((entry, index) => {
@@ -2331,14 +2341,23 @@ function processRecords(process, messageId) {
     const state_ = processState(entry)
     const status = state_ === 'failed' ? '失败' : state_ === 'pending' ? '等待结果' : '完成'
     const statusClass = state_ === 'failed' ? ' process-status-error' : state_ === 'pending' ? ' process-status-pending' : ' process-status-done'
-    const argumentsHtml = entryExpanded && typeof entry.arguments === 'string' && entry.arguments !== '' ? `<pre class="process-args">${escapeHtml(entry.arguments.slice(0, 8192))}</pre>` : ''
+    const argumentsHtml = entryExpanded && typeof entry.arguments === 'string' && entry.arguments !== '' ? `<strong class="trace-field-label">工具输入</strong><pre class="process-args">${escapeHtml(entry.arguments.slice(0, 8192))}</pre>` : ''
     const outcomeHtml = !entryExpanded ? '' : state_ === 'failed' && typeof entry.error === 'string' && entry.error !== ''
-      ? `<pre class="process-error">${escapeHtml(entry.error.slice(0, 8192))}</pre>`
-      : typeof entry.result === 'string' && entry.result !== '' ? `<pre class="process-result">${escapeHtml(entry.result.slice(0, 8192))}</pre>` : ''
+      ? `<strong class="trace-field-label">错误信息</strong><pre class="process-error">${escapeHtml(entry.error.slice(0, 8192))}</pre>`
+      : typeof entry.result === 'string' && entry.result !== '' ? `<strong class="trace-field-label">工具返回</strong><pre class="process-result">${escapeHtml(entry.result.slice(0, 8192))}</pre>` : ''
     const truncated = entry.truncated || ['arguments', 'result', 'error'].some(field => typeof entry[field] === 'string' && entry[field].length > 8192)
-    return `<div class="process-entry${entryExpanded ? ' expanded' : ''}"><button class="process-entry-fold" data-action="toggle-message" data-message="${escapeHtml(entryKey)}"><span class="process-entry-name">${escapeHtml(entry.name)}</span><span class="process-status${statusClass}">${status}</span></button>${entryExpanded ? `<div class="process-entry-body">${argumentsHtml}${outcomeHtml}${truncated ? '<p class="body-notice">工具内容已截断，请在 DSH 中查看完整记录。</p>' : ''}</div>` : ''}</div>`
+    const review = entryExpanded && state_ !== 'pending' ? globalThis.SynapseReviews?.toolButton?.(target.threadId, entry.sourceSeq ?? target.sourceSeq, entry.callId, entry.name) ?? '' : ''
+    return `<div class="process-entry${entryExpanded ? ' expanded' : ''}"><button class="process-entry-fold" data-action="toggle-message" data-message="${escapeHtml(entryKey)}"><span class="process-entry-name">${escapeHtml(entry.name)}</span><span class="process-status${statusClass}">${status}</span></button>${entryExpanded ? `<div class="process-entry-body">${argumentsHtml}${outcomeHtml}${truncated ? '<p class="body-notice">工具内容已截断，请在 DSH 中查看完整记录。</p>' : ''}${review}</div>` : ''}</div>`
   }).join('') : ''
-  return `<section class="process-records${expanded ? ' expanded' : ''}"><button class="process-records-fold" data-action="toggle-message" data-message="${escapeHtml(key)}"><span>${expanded ? '收起过程记录' : '过程记录'}</span><span class="process-count">${process.length}</span></button>${expanded ? entries : ''}</section>`
+  const title = target.label ?? '过程记录'
+  return `<section class="process-records${expanded ? ' expanded' : ''}" data-process-kind="${escapeHtml(target.kind ?? 'all')}"><button class="process-records-fold" data-action="toggle-message" data-message="${escapeHtml(key)}"><span>${expanded ? '收起' : ''}${title}</span><span class="process-count">${process.length}</span></button>${expanded ? entries : ''}</section>`
+}
+
+function processGroups(process, messageId, target) {
+  const groups = { external: [], local: [], unknown: [], internal: [] }
+  const labels = { external: '外部连接工具', local: '本地文件与代码执行', unknown: '其他工具（类型待识别）', internal: '内部交互与编排（非外部工具）' }
+  for (const entry of process) groups[globalThis.SynapseReviews?.toolKind?.(entry.name)?.group ?? 'unknown'].push(entry)
+  return Object.entries(groups).filter(([, entries]) => entries.length).map(([kind, entries]) => processRecords(entries, `${messageId}:${kind}`, { ...target, kind, label: labels[kind] })).join('')
 }
 
 function messagesForCard(card) {
@@ -2363,10 +2382,16 @@ function messagesForCard(card) {
 
 function inspectorProcessEntries(messages) {
   const entries = []
+  const seen = new Set()
   for (const message of messages) {
     if (entries.length >= 12) break
     if (Array.isArray(message.process)) {
-      entries.push(...message.process.slice(0, 12 - entries.length).map(entry => ({ ...entry })))
+      for (const entry of message.process) {
+        if (entries.length >= 12) break
+        if (entry.callId && seen.has(entry.callId)) continue
+        if (entry.callId) seen.add(entry.callId)
+        entries.push({ ...entry, sourceSeq: ['assistant', 'error'].includes(message.kind) ? message.sourceSeq : undefined })
+      }
       continue
     }
     if (message.kind === 'tool') {
@@ -2384,6 +2409,42 @@ function inspectorProcessEntries(messages) {
   return entries
 }
 
+function inspectorTrace(messages, card, process, expanded = false) {
+  const beforeAnswer = messages.filter(message => message.kind === 'assistant' && !message.pending && message.sourceSeq !== card.answer?.sourceSeq && typeof message.text === 'string' && message.text.trim())
+  const notes = beforeAnswer.slice(0, 12)
+  const groups = { external: [], local: [], unknown: [], internal: [] }
+  for (const entry of process) groups[globalThis.SynapseReviews?.toolKind?.(entry.name)?.group ?? 'unknown'].push(entry.name)
+  const recordedTools = new Set(messages.flatMap((message, m) => (message.process ?? []).map((entry, i) => entry.callId ? `id:${entry.callId}` : `legacy:${m}:${i}`))).size
+  const partial = beforeAnswer.length > notes.length || messages.some(message => message.truncated || message.processTruncated || message.process?.length > 12) || recordedTools > process.length
+  const toolSummary = groups.external.length ? `当前可见外部连接调用 ${groups.external.length} 次：${groups.external.join('、')}` : partial ? '当前可读取的记录中未发现已识别的外部连接，部分过程尚未显示。' : '本轮未记录已识别的联网、API 或 MCP 工具调用。'
+  return `<section class="trace-overview" aria-label="本轮需求与执行说明"><h3>需求与执行过程</h3><strong>本轮用户需求</strong><p class="trace-question">${escapeHtml(card.question)}</p>
+    <p class="trace-tool-summary">${escapeHtml(toolSummary)}</p>
+    ${groups.local.length ? `<p>本地文件与代码执行 ${groups.local.length} 次：${escapeHtml(groups.local.join('、'))}（不等于连接外部服务）</p>` : ''}
+    ${groups.unknown.length ? `<p>连接类型待识别 ${groups.unknown.length} 次：${escapeHtml(groups.unknown.join('、'))}。保留实际记录，不推断它是否联网。</p>` : ''}
+    ${groups.internal.length ? `<p class="trace-note">另有 ${groups.internal.length} 次内部交互或编排步骤，不计入外部工具。</p>` : ''}
+    <section class="trace-public-notes">${notes.length ? `<button type="button" data-action="toggle-message" data-message="${escapeHtml(`${card.id}:public-notes`)}" aria-expanded="${expanded}">${expanded ? '收起' : '展开'}模型公开说明（${notes.length} 条）</button>${expanded ? notes.map(message => `<blockquote>${escapeHtml(message.text.slice(0, 2000))}${message.text.length > 2000 || message.previewOnly && !message.hydrated ? '<span class="trace-note">（当前为节选，请在完整会话中核对）</span>' : ''}</blockquote>`).join('') : ''}` : '<p>当前记录未提供单独的执行说明。推理文本请查看下方“推理过程”。</p>'}</section>
+    <p class="trace-note">公开说明是模型输出的解释，不代表完整内部思考。以下工具属于这一轮任务；是否切题、是否必要，请结合输入和返回结果审查。</p>${partial ? '<p class="body-notice">当前过程记录不完整，请在 DSH 中查看完整会话后再判定。</p>' : ''}</section>`
+}
+
+function reasoningRecords(messages, messageId, threadId) {
+  const assistants = messages.filter(message => message.kind === 'assistant')
+  const recorded = assistants.filter(message => typeof message.reasoning === 'string' && message.reasoning.trim())
+  const visible = recorded.slice(0, 12)
+  const unread = assistants.some(message => typeof message.reasoning !== 'string')
+  const unavailable = assistants.some(message => message.previewOnly && message.hydrated)
+  const key = `${messageId}:reasoning`
+  const expanded = state.expandedMessageIds.has(key)
+  const notice = unread ? unavailable ? '部分原始记录暂不可读，请重试加载或在 DSH 中查看。' : '部分推理记录尚未加载；较长会话请在“详情”中逐页查看。' : ''
+  const entries = expanded ? visible.map(message => {
+    const translated = globalThis.SynapseReviews?.reasoningView?.(threadId, message)
+    const content = translated?.html ?? `<pre>${escapeHtml(message.reasoning)}</pre>`
+    const review = translated?.canReview !== false && Number.isSafeInteger(message.sourceSeq) && !message.pending ? `<button type="button" class="trace-review-tool" data-action="review-message" data-thread="${escapeHtml(threadId)}" data-seq="${message.sourceSeq}" data-source-part="reasoning">标错此推理</button>` : ''
+    return `<article class="reasoning-entry"><small>记录 #${message.sourceSeq}</small>${content}${message.reasoningTruncated ? '<p class="body-notice">推理文本较长，当前为节选，请在 DSH 中核对完整记录。</p>' : ''}${review}</article>`
+  }).join('') : ''
+  const body = visible.length ? `<button type="button" data-action="toggle-message" data-message="${escapeHtml(key)}" aria-expanded="${expanded}">${expanded ? '收起' : '展开'}推理过程（${visible.length} 条）</button>${entries}` : `<p>${unread ? unavailable ? '推理原始记录暂不可读。' : '推理记录尚未加载。' : '当前可读取的记录中没有推理文本，不代表模型没有思考。'}</p>`
+  return `<section class="trace-reasoning" aria-label="模型返回的推理过程"><h3>推理过程</h3><p class="trace-note">来自模型返回并由 DSH 保存的推理文本，与最终回答分开显示，不等于完整内部计算。</p>${body}${notice ? `<p class="body-notice">${notice}</p>` : ''}${recorded.length > visible.length ? '<p class="body-notice">本轮仅显示前 12 条推理记录，请在“详情”中逐页查看。</p>' : ''}</section>`
+}
+
 function renderCardInspector(card) {
   if (card === undefined) return ''
   card = hydratedCard(card)
@@ -2394,14 +2455,17 @@ function renderCardInspector(card) {
     ? card.error === null ? '<p class="card-inspector-pending">等待助手回复</p>' : ''
     : `<article class="card-inspector-answer">${renderMarkdown(card.answer.text, !card.answer.pending)}${card.answer.pending ? '<p class="card-inspector-pending">正在回复</p>' : ''}</article>`
   const error = card.error === null ? '' : `<section class="card-inspector-error" role="alert"><strong>本轮未完成</strong><p>${escapeHtml(card.error.text)}</p></section>`
-  const processRecordsHtml = process.length === 0 ? '' : processRecords(process, `${thread.id}:${card.id}:inspector`)
+  const processRecordsHtml = process.length === 0 ? '' : processGroups(process, `${thread.id}:${card.id}:inspector`, { threadId: thread.id })
+  const externalCount = process.filter(entry => globalThis.SynapseReviews?.toolKind?.(entry.name)?.group === 'external').length
+  const trace = inspectorTrace(messages, card, process, state.expandedMessageIds.has(`${card.id}:public-notes`))
+  const reasoning = reasoningRecords(messages, `${card.id}:inspector`, thread.id)
   const continueAction = card.canContinue === true ? `<button type="button" data-action="open-continue" data-thread="${thread.id}" data-card="${escapeHtml(card.id)}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3.5 2.5v-2.5h-1.5Z"/><path d="M8 5.5v3M6.5 7h3"/></svg>继续追问</button>` : ''
   const branch = Number.isInteger(card.answer?.sourceSeq)
     ? `<button type="button" data-action="open-branch" data-thread="${thread.id}" data-card="${escapeHtml(card.id)}" data-seq="${card.answer.sourceSeq}"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.5"/><circle cx="12" cy="3.5" r="1.5"/><circle cx="12" cy="12.5" r="1.5"/><path d="M5.5 3.5h2A2.5 2.5 0 0 1 10 6v5"/></svg>创建分支</button>`
     : ''
   const openDshAction = `<button class="primary" type="button" data-action="open-dsh" data-thread="${thread.id}" data-seq="${Number.isInteger(card.answer?.sourceSeq) ? card.answer.sourceSeq : ''}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M7 3.5H4.5A1.5 1.5 0 0 0 3 5v6.5A1.5 1.5 0 0 0 4.5 13H11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M9.5 3.5h3v3M12.4 3.6 7.5 8.5"/></svg>在 DSH 中打开</button>`
   const notices = messages.map(message => bodyNotice(thread, message)).filter(Boolean)
-  return `<aside class="card-inspector${state.inspectorOpening ? ' is-opening' : ''}" aria-label="卡片详情" data-inspector-card="${escapeHtml(card.id)}"><header class="card-inspector-head"><div><div class="card-inspector-meta"><span>第 ${card.turnIndex + 1} 轮</span>${card.error === null ? '' : '<span class="card-inspector-error-status">失败</span>'}${process.length > 0 ? `<span>工具 ${process.length}</span>` : ''}</div><h2 title="${escapeHtml(card.question)}">${escapeHtml(card.question)}</h2></div><button class="card-inspector-close" type="button" data-action="close-card-inspector" aria-label="关闭卡片详情" title="关闭"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button></header><div class="card-inspector-scroll">${error}${answer}${processRecordsHtml}${notices[0] ?? ''}</div><footer class="card-inspector-actions">${continueAction}${branch}${openDshAction}</footer></aside>`
+  return `<aside class="card-inspector${state.inspectorOpening ? ' is-opening' : ''}" aria-label="卡片详情" data-inspector-card="${escapeHtml(card.id)}"><header class="card-inspector-head"><div><div class="card-inspector-meta"><span>第 ${card.turnIndex + 1} 轮</span>${card.error === null ? '' : '<span class="card-inspector-error-status">失败</span>'}<span>外部连接 ${externalCount}</span></div><h2 title="${escapeHtml(card.question)}">${escapeHtml(card.question)}</h2></div><button class="card-inspector-close" type="button" data-action="close-card-inspector" aria-label="关闭卡片详情" title="关闭"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button></header><div class="card-inspector-scroll">${error}${answer}${trace}${reasoning}${processRecordsHtml}${notices[0] ?? ''}</div><footer class="card-inspector-actions">${continueAction}${branch}${globalThis.SynapseReviews?.button(thread, card.answer ?? card.error) ?? ''}${openDshAction}</footer></aside>`
 }
 
 function detailPage(thread) {
@@ -2442,7 +2506,7 @@ function renderThread() {
         <div class="detail-head-meta"><span class="detail-badge">${thread.parentId === null ? '会话' : '分支'}</span>${thread.dshSessionTitle ?? thread.title ? `<span class="detail-subtitle">${escapeHtml(thread.dshSessionTitle ?? thread.title)}</span>` : ''}</div>
         <h1 title="${escapeHtml(questionFor(thread))}">${escapeHtml(questionFor(thread))}</h1>
       </div>
-      <div class="detail-head-actions">
+      <div class="detail-head-actions"><button type="button" data-action="reviews">错误集</button>
         <button type="button" data-action="open-dsh" data-thread="${thread.id}" data-seq="${Number.isInteger(latestAssistantSeq) ? latestAssistantSeq : ''}" title="在原生对话中打开此会话"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M7 3.5H4.5A1.5 1.5 0 0 0 3 5v6.5A1.5 1.5 0 0 0 4.5 13H11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M9.5 3.5h3v3M12.4 3.6 7.5 8.5"/></svg>在 DSH 中打开</button>
         <button type="button" data-action="open-branch" data-thread="${thread.id}" title="基于最新回答创建分支"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.5"/><circle cx="12" cy="3.5" r="1.5"/><circle cx="12" cy="12.5" r="1.5"/><path d="M5.5 3.5h2A2.5 2.5 0 0 1 10 6v5"/></svg>创建分支</button>
         <button type="button" class="primary" data-action="show-canvas"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m6.5 3.5-4 4.5 4 4.5M3 8h10"/></svg>返回画布</button>
@@ -2575,7 +2639,11 @@ function hydrateBodies() {
   }
   // An inspector wins admission when an unusually large canvas viewport
   // contains more than the bounded wanted-message set.
-  if (state.mode === 'canvas' && state.inspectorCardId !== null) addCard(canvasGraphCache?.allById.get(state.inspectorCardId), 0)
+  if (state.mode === 'canvas' && state.inspectorCardId !== null) {
+    const card = canvasGraphCache?.allById.get(state.inspectorCardId)
+    addCard(card, 0)
+    for (const message of (card?.turnMessages ?? []).filter(message => message.kind === 'assistant' || message.kind === 'error').slice(0, 12)) add(card.dshThreadId, message, 0)
+  }
   if (state.mode === 'thread' && state.activeId !== null) {
     const thread = currentThread()
     if (thread !== null) {
@@ -2598,7 +2666,7 @@ function refreshLoadedBodies(entries = []) {
     const id = canvasGraphCache?.byMessage.get(`${entry.threadId}:${entry.seq}`)
     if (id && regionElements.has(id)) regionDirtyCards.add(id)
     if (inspectorCard?.dshThreadId === entry.threadId
-      && [inspectorCard.questionMessage, inspectorCard.answer, inspectorCard.error].some(message => message?.sourceSeq === entry.seq)) inspectorChanged = true
+      && [inspectorCard.questionMessage, inspectorCard.answer, inspectorCard.error, ...(inspectorCard.turnMessages ?? [])].some(message => message?.sourceSeq === entry.seq)) inspectorChanged = true
   }
   if (inspectorChanged && inspectorBodyTimer === 0) {
     inspectorBodyTimer = window.setTimeout(() => { inspectorBodyTimer = 0; refreshCardInspector() }, 100)
@@ -3478,6 +3546,13 @@ app.addEventListener('click', async event => {
         render()
       }
     }
+    if (button.dataset.action === 'reviews') { await globalThis.SynapseReviews?.open(); return }
+    if (button.dataset.action === 'reasoning-zh') { await globalThis.SynapseReviews?.translateReasoning(button.dataset.thread, Number(button.dataset.seq)); return }
+    if (button.dataset.action === 'reasoning-original' || button.dataset.action === 'reasoning-translation') { globalThis.SynapseReviews?.toggleReasoningChinese(button.dataset.thread, Number(button.dataset.seq), button.dataset.action === 'reasoning-translation'); return }
+    if (button.dataset.action === 'review-message') {
+      await globalThis.SynapseReviews?.open(button.dataset.thread, Number(button.dataset.seq), window.getSelection()?.toString() ?? '', button.dataset.callId, button.dataset.sourcePart)
+      return
+    }
     if (button.dataset.action === 'close') post('synapse:close')
     if (button.dataset.action === 'close-card-inspector') { closeCardInspector(); return }
     if (button.dataset.action === 'retry-bodies') {
@@ -3708,6 +3783,13 @@ window.addEventListener('message', event => {
   if (data.type === 'synapse:bridge-error') { settleRpc(data.requestId, undefined, new Error(data.message)); if (data.requestId === undefined) setError(data.message) }
 })
 
+globalThis.SynapseReviews?.mount({
+  api, rpc: dshRpc,
+  repaint: () => { if (state.mapVisible && !document.hidden) render() },
+  context: () => ({ workspaceId: state.summaries.find(item => item.cwd === state.workspace?.cwd)?.id ?? (state.workspace?.id?.startsWith('dsh:') ? undefined : state.workspace?.id), dshWorkspaceId: state.selectedDshWorkspaceId, cwd: state.workspace?.cwd ?? state.currentDsh?.cwd }),
+  openSession: sessionId => post('synapse:open-session', { sessionId }),
+  refresh: () => { void refreshProjection().catch(setError) },
+})
 post('synapse:request-current')
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { clearViewCaches(); state.liveReplies.clear(); hideSelectionFollowup(); releaseRenderedBodies() }

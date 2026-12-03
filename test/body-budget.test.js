@@ -36,6 +36,36 @@ test('caps multibyte, escaped and emoji bodies by actual JSON bytes', () => {
   assert.equal(bodiesFromEvents({ messages: [{ sourceSeq: 1 }] }, [event(1, '短正文')], null)['1'].truncated, false)
 })
 
+test('reasoning blocks remain separate from answers and obey the combined message byte budget', () => {
+  const process = Array.from({ length: 12 }, (_, i) => ({ callId: `c${i}`, name: 'web_fetch', arguments: 'x'.repeat(9000), result: 'x'.repeat(9000), status: 'done' }))
+  const value = event(1, '答案'.repeat(100_000))
+  value.data.message.content.unshift({ type: 'reasoning', text: '推理\u0000😀'.repeat(100_000) })
+  value.data.message.content.push({ type: 'redacted_thinking', data: '不可显示的内容' })
+  const payload = bodiesFromEvents({ messages: [{ sourceSeq: 1, process }] }, [value], null)['1']
+  assert.match(payload.reasoning, /^推理/)
+  assert.doesNotMatch(payload.text, /推理/)
+  assert.doesNotMatch(JSON.stringify(payload), /不可显示/)
+  assert.equal(payload.reasoningTruncated, true)
+  assert.equal(payload.processTruncated, true)
+  assert.ok(bytes(payload.reasoning) <= BODY_LIMITS.reasoningBytes)
+  assert.ok(bytes(payload) <= BODY_LIMITS.messageBytes)
+})
+
+test('closed compressed logs preserve bounded reasoning including steps without answer text', async t => {
+  const f = await logs(t)
+  const values = [event(1, '最终回答'), event(2, '')]
+  values[0].data.message.content.unshift({ type: 'reasoning', text: '核对条件' }, { type: 'reasoning', text: '检查合计' })
+  values[1].data.message.content.push({ type: 'reasoning', text: '仅有推理的步骤' })
+  await f.put('reasoning', frame(values))
+  const thread = { messages: [{ sourceSeq: 1 }, { sourceSeq: 2 }] }
+  const selected = await f.reader.events('reasoning', bodySelection(thread.messages))
+  const fromDisk = bodiesFromEvents(thread, selected, null)
+  assert.deepEqual(fromDisk, bodiesFromEvents(thread, values, null))
+  assert.equal(fromDisk['1'].reasoning, '核对条件\n检查合计')
+  assert.equal(fromDisk['2'].text, '')
+  assert.equal(fromDisk['2'].reasoning, '仅有推理的步骤')
+})
+
 test('limits tool fields, counts, aggregate JSON and arbitrary metadata', () => {
   const process = Array.from({ length: 100 }, (_, i) => ({
     callId: `c${i}`, name: 'shell', status: 'done', unused: { deep: 'x'.repeat(100_000) },

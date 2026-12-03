@@ -4,6 +4,10 @@ import { constants as fsConstants } from 'node:fs'
 import { dirname, join } from 'node:path'
 import packageMetadata from './package.json' with { type: 'json' }
 import { BODY_LIMITS, LogLimitError, SessionLogReader, bodiesFromEvents, bodyPage, bodySelection, previewBody } from './session-bodies.js'
+import { reviewApi } from './review-api.js'
+import { ReviewStore } from './reviews.js'
+import { installReasoningChinese } from './reasoning-zh.js'
+import { installReviewMemory } from './review-memory.js'
 export { SessionLogReader, bodiesFromEvents, decodeSessionLog } from './session-bodies.js'
 
 export const name = 'synapse'
@@ -1143,7 +1147,7 @@ function sendFile(res, contentType, body) {
 }
 
 function page() {
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base href="./"><title>Synapse for DSH</title><link rel="stylesheet" href="styles.css"></head><body><div id="app"></div><script src="browser-cache.js"></script><script src="app.js"></script></body></html>`
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base href="./"><title>Synapse for DSH</title><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="review.css"></head><body><div id="app"></div><script src="browser-cache.js"></script><script src="review-ui.js"></script><script src="app.js"></script></body></html>`
 }
 
 /** Mount Synapse routes on the existing DSH Web Server. */
@@ -1234,12 +1238,17 @@ export function apply(ctx, config) {
   // handler checks the Host header itself: localhost is allowed by default and
   // additional authorities opt in through config.trustedHosts (mirrors the
   // fence's DNS-rebinding defense).
+  const reviews = new ReviewStore(`${config.dataFile}.reviews.json`)
+  const memory = installReviewMemory(ctx, store, reviews)
+  const chinese = installReasoningChinese(ctx, reviews, sessionLog)
+  const handleReviews = reviewApi({ store, reviews, memory, chinese, threadBodies, readJson: req => readJson(req, 128 * 1024), sendJson, sessions: () => ctx.sessions.list(), sessionLog })
   const trustedHosts = new Set(['localhost', '127.0.0.1', ...[...(config?.trustedHosts ?? [])].map(host => String(host).trim().toLowerCase()).filter(Boolean)])
   const api = async (req, res) => {
     try {
       const hostname = (typeof req.headers.host === 'string' ? req.headers.host : '').replace(/:\d+$/, '').toLowerCase()
       if (!trustedHosts.has(hostname)) return sendJson(res, 403, { error: '不被信任的 Host' })
       const path = new URL(req.url ?? '/', 'http://dsh.local').pathname
+      if (path === '/synapse/api/reviews' || path.startsWith('/synapse/api/reviews/')) return await handleReviews(req, res)
       if (path === '/synapse/api/info' && req.method === 'GET') return sendJson(res, 200, PLUGIN_INFO)
       if (path === '/synapse/api/reset' && req.method === 'POST') return sendJson(res, 200, await store.clearLegacy(ctx.sessions.list()))
       if (path === '/synapse/api/workspaces') {
@@ -1304,6 +1313,8 @@ export function apply(ctx, config) {
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/synapse/', handler: (_req, res) => { sendFile(res, 'text/html; charset=utf-8', page()) } }), 'synapse: page')
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/synapse/app.js', handler: async (_req, res) => { sendFile(res, 'text/javascript; charset=utf-8', await readFile(new URL('./app.js', import.meta.url), 'utf8')) } }), 'synapse: app')
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/synapse/browser-cache.js', handler: async (_req, res) => { sendFile(res, 'text/javascript; charset=utf-8', await readFile(new URL('./browser-cache.js', import.meta.url), 'utf8')) } }), 'synapse: browser cache')
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/synapse/review-ui.js', handler: async (_req, res) => { sendFile(res, 'text/javascript; charset=utf-8', await readFile(new URL('./review-ui.js', import.meta.url), 'utf8')) } }), 'synapse: review UI')
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/synapse/review.css', handler: async (_req, res) => { sendFile(res, 'text/css; charset=utf-8', await readFile(new URL('./review.css', import.meta.url), 'utf8')) } }), 'synapse: review styles')
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/synapse/styles.css', handler: async (_req, res) => { sendFile(res, 'text/css; charset=utf-8', await readFile(new URL('./styles.css', import.meta.url), 'utf8')) } }), 'synapse: styles')
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/synapse/deepseek-mark.svg', handler: async (_req, res) => { sendFile(res, 'image/svg+xml', await readFile(new URL('./deepseek-mark.svg', import.meta.url), 'utf8')) } }), 'synapse: DeepSeek mark')
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/synapse/api', handler: api }), 'synapse: api')

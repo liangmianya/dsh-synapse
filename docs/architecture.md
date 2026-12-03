@@ -116,7 +116,7 @@ This validation is part of the Web surface and does not replace broader network 
 
 ## Model and KV-cache impact
 
-Synapse reads session events only after DSH commits them. It does not add or modify:
+The map reads session events only after DSH commits them. Human review adds opt-in persistent memory: a `systemPrompt.context()` provider receives asynchronously loaded rules at `agent/pre-step`, and DSH admits them as sourced user-role runtime context before the model request. Both the native composer and map use this path. Disabling rules clears the provider on the next request; DSH owns replacement, logging, and compaction. The extension does not rewrite:
 
 - system prompts;
 - user request content;
@@ -125,7 +125,9 @@ Synapse reads session events only after DSH commits them. It does not add or mod
 - provider routing;
 - approval context.
 
-As a result, the plugin has no direct model-experience effect and does not invalidate an otherwise reusable KV-cache prefix.
+Enabled rules consume model context. Cache behavior follows DSH's runtime-context snapshots and the active adapter; no zero-token or cache-neutral guarantee is made. The setting is off by default and persisted separately from the workspace graph. See [Human review](human-review.md).
+
+Chinese reasoning interpretation uses DSH's native LLM service for a separate, explicit user-triggered request with the source session's model and no tools. Opening a panel only reads cached results. Original reasoning stays unchanged and remains the evidence used for review; summaries and translations are auxiliary output.
 
 ## Operational limitations
 
