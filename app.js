@@ -275,7 +275,7 @@ function resetCardPositions() {
   if (targets.some(card => card.questionMessage?.pending)) return Promise.reject(new Error('请等待消息提交后再自动排版'))
   const partitions = new Map()
   for (const card of targets) {
-    const key = card.groupId ?? null
+    const key = card.groupId ? `group:${card.groupId}` : `thread:${card.dshThreadId}`
     if (!partitions.has(key)) partitions.set(key, [])
     partitions.get(key).push(card)
   }
@@ -293,27 +293,33 @@ function resetCardPositions() {
     const height = Math.max(...cards.map(card => card.position.y)) - top + CARD_HEIGHT + 92
     return { cards, left, top, width, height }
   })
-  const viewport = document.querySelector('.canvas-viewport')?.getBoundingClientRect()
-  const aspect = viewport?.height > 0 ? viewport.width / viewport.height : 1.6
-  const rowWidth = Math.max(...blocks.map(block => block.width), Math.sqrt(blocks.reduce((sum, block) => sum + block.width * block.height, 0) * aspect))
   const origin = selectedOnly ? { x: Math.min(...targets.map(card => card.position.x)) - 28, y: Math.min(...targets.map(card => card.position.y)) - 64 } : { x: 58, y: 18 }
   const fixed = all.filter(card => !ids.has(card.id))
   const movingGroups = new Set(targets.map(card => card.groupId))
   const obstacles = fixed.map(card => ({ left: card.position.x, top: card.position.y, right: card.position.x + CARD_WIDTH, bottom: card.position.y + CARD_HEIGHT }))
   for (const group of canvasGroupBounds(fixed)) if (group.count && !movingGroups.has(group.id)) obstacles.push(group)
-  let x = origin.x, y = origin.y, rowHeight = 0
-  const updates = []
+  const blockByCard = new Map(blocks.flatMap(block => block.cards.map(card => [card.id, block])))
   for (const block of blocks) {
-    if (x > origin.x && x + block.width > origin.x + rowWidth) { x = origin.x; y += rowHeight + 84; rowHeight = 0 }
+    block.parents = new Set(block.cards.map(card => blockByCard.get(canvasGraphCache.allById.get(card.id)?.parentId)).filter(parent => parent && parent !== block))
+  }
+  const remaining = new Set(blocks), placed = new Map(), updates = []
+  // shortcut: scan blocks for ready parents; use a topological queue if maps grow beyond hundreds of partitions.
+  while (remaining.size) {
+    // A partition can combine both sides of a conversation cycle; break that cycle deterministically.
+    const block = [...remaining].find(candidate => [...candidate.parents].every(parent => placed.has(parent))) ?? remaining.values().next().value
+    const parents = [...block.parents].map(parent => placed.get(parent)).filter(Boolean)
+    const x = parents.length ? Math.max(...parents.map(parent => parent.right)) + 84 : origin.x
+    let y = parents.length ? Math.max(...parents.map(parent => parent.top)) : origin.y
     while (true) {
       const collisions = obstacles.filter(other => x < other.right && x + block.width > other.left && y < other.bottom && y + block.height > other.top)
       if (!collisions.length) break
       y = Math.max(...collisions.map(other => other.bottom)) + 84
     }
     for (const card of block.cards) updates.push({ id: card.id, position: { x: x + 28 + card.position.x - block.left, y: y + 64 + card.position.y - block.top } })
-    obstacles.push({ left: x, top: y, right: x + block.width, bottom: y + block.height })
-    x += block.width + 84
-    rowHeight = Math.max(rowHeight, block.height)
+    const bounds = { left: x, top: y, right: x + block.width, bottom: y + block.height }
+    obstacles.push(bounds)
+    placed.set(block, bounds)
+    remaining.delete(block)
   }
   return saveOrganization({ cards: updates }).then(() => {
     if (state.workspace?.id !== workspaceId) return false
@@ -748,7 +754,8 @@ async function submitDraft() {
   const draft = state.draft
   const text = draft?.text.trim()
   if (draft === null || draft.sending || !text) return
-  const draftPosition = draft.kind !== 'new' && state.workspace !== null ? draftPlacement(conversationCards(state.workspace.threads))?.position : undefined
+  const draftPosition = draft.kind !== 'new' && state.workspace !== null ? draftPlacement(state.canvasCards ?? conversationCards(state.workspace.threads))?.position : undefined
+  if (draftPosition) draft.position = { ...draftPosition }
   draft.sending = true
   state.error = ''
   render()
@@ -782,9 +789,13 @@ async function submitDraft() {
     if (draft.anchorId !== undefined) rememberBranchAnchor(session.id, draft.anchorId)
     const result = await api(`/synapse/api/threads/${parent.id}/branch`, { method: 'POST', body: JSON.stringify({ title: text.slice(0, 42), dshSessionId: session.id, dshSessionTitle: session.title, position: draftPosition }) })
     if (state.workspace !== null && !state.workspace.threads.some(thread => thread.id === result.thread.id || thread.dshSessionId === result.thread.dshSessionId)) state.workspace.threads.push(result.thread)
+    if (draftPosition) {
+      rememberCardPosition(`${result.thread.id}:turn-index:0`, draftPosition)
+      persistCardPositions()
+    }
     state.activeId = result.thread.id
     state.draft = null
-    state.pendingReplies.set(result.thread.dshSessionId, { text, at: Date.now() })
+    state.pendingReplies.set(result.thread.dshSessionId, { text, at: Date.now(), position: draftPosition })
     invalidateCanvasGraph()
     render()
     await dshRpc('synapse:send-message', { sessionId: result.thread.dshSessionId, text })

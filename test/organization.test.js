@@ -282,6 +282,7 @@ function branchDraftHarness() {
     render() {}, focusDraftInput() {}, window: { setTimeout() {} }, app: { addEventListener: (type, listener) => { change = listener } },
     conversationCards: () => cards, draftPlacement: () => ({ parent: cards[0], position: { x: 451, y: 82 } }),
     draftActions: () => '', draftQuickPhrases: () => '', invalidateCanvasGraph() {}, rememberBranchAnchor() {},
+    rememberCardPosition(id, position) { h.savedPosition = { id, position: plain(position) } }, persistCardPositions() {},
     setError(error) { throw error }, loadThreadHistory: async () => {}, refreshProjection: async () => {},
     saveOrganization: async input => writes.push(plain(input)),
     dshRpc: async () => ({ id: 'session-child', title: '新分支' }),
@@ -297,6 +298,27 @@ function branchDraftHarness() {
   ].join('\n'), h)
   return { h, parent, cards, writes, change: value => change({ target: { value, matches: selector => selector === '[data-draft-group]' } }) }
 }
+
+test('automatic layout keeps cross-partition ancestry left to right even when children arrive first', async () => {
+  const org = { groups: [{ id: 'g', position: { x: 0, y: 0 } }], sessions: { b: { groupId: 'g' } }, cards: {} }
+  const h = graphHarness(org)
+  const threads = [thread('c', 'b'), thread('b', 'a'), thread('a')]
+  const cards = h.conversationCards(threads)
+  const lineage = cards.map(card => card.parentId)
+  Object.assign(h.state.workspace, { id: 'test', threads })
+  Object.assign(h.state, { selectedCardIds: new Set(), canvasCards: cards })
+  let updates
+  Object.assign(h, { canvasGraphCache: { allById: new Map(cards.map(card => [card.id, card])) },
+    document: { querySelector: () => null }, rememberCardPosition() {}, persistCardPositions() {}, render() {}, fitCanvasCards() {},
+    saveOrganization: async input => { updates = input.cards } })
+  vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('function resetCardPositions()', 'function resetCanvasCamera()'), h)
+  await h.resetCardPositions()
+  const positions = new Map(updates.map(card => [card.id, card.position]))
+  for (const card of cards) if (card.parentId) {
+    assert.ok(positions.get(card.id).x > positions.get(card.parentId).x + 310)
+  }
+  assert.deepEqual(cards.map(card => card.parentId), lineage)
+})
 
 test('new branch selector defaults to the source card group, supports no group, and preserves manual selection across renders', () => {
   const { h, parent, cards, change } = branchDraftHarness()
@@ -324,8 +346,21 @@ test('fork submission saves the inherited, overridden or explicitly empty group 
     h.state.draft.text = '新问题'
     await h.submitDraft()
     assert.equal(h.state.draft, null)
+    assert.deepEqual(h.savedPosition, { id: 'child:turn-index:0', position: { x: 451, y: 82 } })
+    assert.deepEqual(plain(h.state.pendingReplies.get('session-child').position), { x: 451, y: 82 })
     assert.deepEqual(writes, [{ session: { id: 'session-child', groupId: selected === undefined ? 'g1' : selected || null, tags: [], position: { x: 451, y: 82 } } }])
   }
+})
+
+test('fork submission retains the displayed draft position rather than recomputing against offscreen cards', async () => {
+  const { h, parent } = branchDraftHarness()
+  h.openBranch(parent, 1, 'parent:turn:0')
+  h.state.canvasCards = [{ id: 'visible' }]
+  h.draftPlacement = cards => ({ position: { x: 451, y: cards === h.state.canvasCards ? 400 : 9000 } })
+  h.state.draft.text = '问题'
+  await h.submitDraft()
+  assert.deepEqual(h.savedPosition, { id: 'child:turn-index:0', position: { x: 451, y: 400 } })
+  assert.deepEqual(plain(h.state.pendingReplies.get('session-child').position), { x: 451, y: 400 })
 })
 
 test('plus stays right while fork appends below the occupied right column', () => {
