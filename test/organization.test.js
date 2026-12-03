@@ -222,13 +222,13 @@ test('assigning selected turns to a group preserves positions, branch lanes, cam
 test('a continuation follows its moved parent, avoids saved obstacles, and keeps its position when its source seq arrives', () => {
   const organization = { groups: [{ id: 'g', title: '主题', position: { x: 86, y: 82 } }], cards: {
     'a:turn:0': { groupId: 'g', position: { x: 1800, y: -200 } },
-    'obstacle:turn:0': { position: { x: 2165, y: -200 } },
+    'obstacle:turn:0': { position: { x: 2210, y: -200 } },
   }, sessions: {} }
   const h = graphHarness(organization)
   const threads = [thread('a'), thread('obstacle')]
   const before = h.conversationCards(threads)
   for (const card of before) h.state.cardPositions.set(card.id, { ...card.position })
-  const expected = h.firstAvailableCardPosition({ x: 2165, y: -200 }, before.map(card => card.position))
+  const expected = h.firstAvailableCardPosition({ x: 2210, y: -200 }, before.map(card => card.position))
   threads[0].messages.push({ kind: 'user', text: '继续', pending: true })
   const pending = h.conversationCards(threads).find(card => card.turnIndex === 1)
   assert.deepEqual(plain(pending.position), plain(expected))
@@ -258,7 +258,7 @@ test('automatic layout aligns the conversation tree, saves positions only and li
   const placed = cards.map(card => ({ ...card, position: writes.find(update => update.id === card.id).position }))
   const [g, other] = h.canvasGroupBounds(placed)
   assert.ok(g.right <= other.left || other.right <= g.left || g.bottom <= other.top || other.bottom <= g.top)
-  assert.equal(placed[1].position.x - placed[0].position.x, 365)
+  assert.equal(placed[1].position.x - placed[0].position.x, 410)
   assert.equal(placed[1].position.y, placed[0].position.y)
   h.state.selectedCardIds.add(cards[0].id)
   await h.resetCardPositions()
@@ -292,7 +292,7 @@ test('tree grid matches a multi-partition conversation: continuation first, fork
   vm.runInContext(snippet('function resetCardPositions()', 'function resetCanvasCamera()'), h)
   await h.resetCardPositions()
   for (const [id, , , column, row] of specs) {
-    assert.deepEqual(writes.find(card => card.id === id).position, { x: 86 + column * 365, y: 82 + row * 380 }, id)
+    assert.deepEqual(writes.find(card => card.id === id).position, { x: 86 + column * 410, y: 82 + row * 380 }, id)
   }
   const first = JSON.stringify(writes)
   await h.resetCardPositions()
@@ -436,18 +436,18 @@ test('plus stays right while fork appends below the occupied right column', () =
   vm.runInContext(snippet('function draftPlacement(', 'function draftCard('), h)
   const parent = { id: 'p', dshThreadId: 't', position: { x: 100, y: 200 } }
   const cards = [parent,
-    { id: 'continue', parentId: 'p', position: { x: 465, y: 200 } },
-    { id: 'fork', parentId: 'p', position: { x: 465, y: 518 } },
-    { id: 'distant', parentId: null, position: { x: 465, y: 9000 } },
+    { id: 'continue', parentId: 'p', position: { x: 510, y: 200 } },
+    { id: 'fork', parentId: 'p', position: { x: 510, y: 518 } },
+    { id: 'distant', parentId: null, position: { x: 510, y: 9000 } },
   ]
   h.state.draft = { kind: 'branch', parentId: 't', anchorId: 'p' }
-  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 465, y: 9318 })
+  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 510, y: 9318 })
   h.state.draft.position = { x: 800, y: -100 }
   assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 800, y: -100 })
   h.state.draft = { kind: 'continue', parentId: 't', anchorId: 'p' }
-  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 465, y: 200 })
+  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 510, y: 200 })
   h.state.draft = { kind: 'branch', parentId: 't', anchorId: 'p' }
-  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 465, y: 9318 })
+  assert.deepEqual(plain(h.draftPlacement(cards).position), { x: 510, y: 9318 })
 })
 
 test('a fork keeps its first-card position through pending and durable turn IDs, while explicit card moves take precedence', () => {

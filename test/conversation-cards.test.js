@@ -32,7 +32,7 @@ test('projects each user question in one DSH session as a connected canvas card'
   assert.equal(cards[0].answer.text, '第一个最终回答')
   assert.equal(cards[1].question, '第二个问题')
   assert.equal(cards[1].parentId, cards[0].id)
-  assert.equal(cards[1].position.x, cards[0].position.x + 365)
+  assert.equal(cards[1].position.x, cards[0].position.x + 410)
   assert.equal(cards[0].canContinue, undefined)
   assert.equal(cards[1].canContinue, true)
 })
@@ -132,7 +132,7 @@ test('places a fork beside the exact parent turn while avoiding overlap', async 
   const parentTurns = cards.filter(card => card.dshThreadId === 'parent')
   const childTurn = cards.find(card => card.dshThreadId === 'child')
   assert.equal(childTurn.parentId, parentTurns[1].id)
-  assert.equal(childTurn.position.x, parentTurns[1].position.x + 365)
+  assert.equal(childTurn.position.x, parentTurns[1].position.x + 410)
   assert.ok(childTurn.position.y > parentTurns[1].position.y)
 })
 
@@ -163,8 +163,8 @@ test('keeps every turn of one branch on the same horizontal lane', async () => {
 
   const childTurns = cards.filter(card => card.dshThreadId === 'child')
   assert.equal(new Set(childTurns.map(card => card.position.y)).size, 1)
-  assert.equal(childTurns[1].position.x, childTurns[0].position.x + 365)
-  assert.equal(childTurns[2].position.x, childTurns[1].position.x + 365)
+  assert.equal(childTurns[1].position.x, childTurns[0].position.x + 410)
+  assert.equal(childTurns[2].position.x, childTurns[1].position.x + 410)
 })
 
 test('moves automatically placed cards below an occupied card instead of overlapping it', async () => {
@@ -209,7 +209,7 @@ test('does not move later turns when an earlier card is dragged', async () => {
   const cards = conversationCards(threads)
 
   assert.equal(cards[0].position.x, 1280)
-  assert.equal(cards[1].position.x, 451)
+  assert.equal(cards[1].position.x, 496)
   assert.equal(cards[1].position.y, 82)
 })
 

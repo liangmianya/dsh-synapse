@@ -299,7 +299,7 @@ function resetCardPositions() {
       if (visited.has(card.id)) continue
       visited.add(card.id)
       if (newRow) row++
-      updates.push({ id: card.id, position: { x: origin.x + column * 365, y: origin.y + row * rowStep } })
+      updates.push({ id: card.id, position: { x: origin.x + column * (CARD_WIDTH + 100), y: origin.y + row * rowStep } })
       const descendants = children.get(card.id) ?? []
       for (let index = descendants.length - 1; index >= 0; index--) {
         const child = descendants[index]
@@ -1055,7 +1055,7 @@ function placeConversationCards(cards) {
     const candidate = { ...(card.naturalPosition ?? card.position) }
     const parent = placed.get(card.parentId)
     if (parent) {
-      candidate.x = parent.position.x + 365
+      candidate.x = parent.position.x + CARD_WIDTH + 100
       candidate.y += parent.position.y - parent.naturalPosition.y
     }
     candidate.x = Math.round(candidate.x)
@@ -1113,7 +1113,7 @@ function layoutConversationGraph(cards, threads) {
       const parent = byId.get(next.parentId)
       const lane = laneByThread.get(next.dshThreadId) ?? 0
       const parentLane = laneByThread.get(parent?.dshThreadId) ?? 0
-      const position = next.positionLocked ? next.position : { x: parentPosition === undefined ? 86 : parentPosition.x + 365,
+      const position = next.positionLocked ? next.position : { x: parentPosition === undefined ? 86 : parentPosition.x + CARD_WIDTH + 100,
         y: parentPosition === undefined ? 82 + lane * (CARD_HEIGHT + CARD_GAP_Y)
           : parentPosition.y + (lane - parentLane) * (CARD_HEIGHT + CARD_GAP_Y) }
       positioned.set(next.id, position)
@@ -1194,7 +1194,7 @@ function conversationCards(threads) {
       const id = `${thread.id}:turn:${question.sourceSeq ?? messageIndex}`
       const previous = turns.at(-1)
       const positionKey = `${thread.id}:turn-index:${turnIndex}`
-      const naturalPosition = previous === undefined ? { x: 86, y: 82 } : { x: previous.naturalPosition.x + 365, y: previous.naturalPosition.y }
+      const naturalPosition = previous === undefined ? { x: 86, y: 82 } : { x: previous.naturalPosition.x + CARD_WIDTH + 100, y: previous.naturalPosition.y }
       const savedPosition = state.cardPositions?.get(id) ?? state.cardPositions?.get(positionKey)
       const positionLocked = savedPosition !== undefined
       const position = positionLocked ? savedPosition : naturalPosition
@@ -2091,7 +2091,7 @@ function draftPlacement(cards) {
     ? cards.filter(card => card.dshThreadId === draft.parentId).at(-1)
     : cards.find(card => card.id === draft.anchorId)
   if (parent === undefined) return null
-  const position = { x: parent.position.x + 365, y: parent.position.y }
+  const position = { x: parent.position.x + CARD_WIDTH + 100, y: parent.position.y }
   if (draft.kind === 'branch') {
     position.y += CARD_HEIGHT + CARD_GAP_Y
     for (const card of cards) {
