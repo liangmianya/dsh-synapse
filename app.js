@@ -303,7 +303,9 @@ function resetCardPositions() {
       const descendants = children.get(card.id) ?? []
       for (let index = descendants.length - 1; index >= 0; index--) {
         const child = descendants[index]
-        stack.push({ card: child, column: column + 1, newRow: index > 0 || child.dshThreadId !== card.dshThreadId })
+        // Ungrouped children keep the extra column used when leaving their parent's partition.
+        const outside = child.groupId === null && card.groupId != null ? 1 : 0
+        stack.push({ card: child, column: column + 1 + outside, newRow: index > 0 || child.dshThreadId !== card.dshThreadId })
       }
     }
   }

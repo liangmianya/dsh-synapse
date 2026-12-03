@@ -300,6 +300,39 @@ test('automatic layout aligns the conversation tree, saves positions only and li
   await assert.rejects(h.resetCardPositions(), /草稿/)
 })
 
+test('automatic layout retains the extra column of an ungrouped turn and its descendants without restoring membership', async () => {
+  const organization = { groups: [{ id: 'g', position: { x: 0, y: 0 } }], sessions: { a: { groupId: 'g' }, b: { groupId: 'g' } }, cards: { 'a:turn:2': { groupId: null } } }
+  const h = graphHarness(organization)
+  const threads = [thread('a', null, [0, 2, 4].map(sourceSeq => ({ kind: 'user', sourceSeq }))), thread('b', 'a')]
+  h.state.workspace.id = 'test'
+  h.state.selectedCardIds = new Set()
+  const setup = () => {
+    const cards = h.conversationCards(threads)
+    h.state.canvasCards = cards
+    h.canvasGraphCache = { allById: new Map(cards.map(card => [card.id, card])) }
+    return cards
+  }
+  setup()
+  Object.assign(h, { rememberCardPosition() {}, persistCardPositions() {}, render() {}, fitCanvasCards() {},
+    saveOrganization: async input => { for (const card of input.cards) organization.cards[card.id] = { ...organization.cards[card.id], ...plain(card) } } })
+  vm.runInContext(snippet('function resetCardPositions()', 'function resetCanvasCamera()') + snippet('function canvasGroupBounds(', 'function syncCanvasGroups('), h)
+  await h.resetCardPositions()
+  let cards = setup()
+  const parent = cards.find(card => card.id === 'a:turn:0')
+  const removed = cards.find(card => card.id === 'a:turn:2')
+  const descendant = cards.find(card => card.id === 'a:turn:4')
+  assert.equal(removed.groupId, null)
+  assert.equal(descendant.groupId, null)
+  assert.equal(removed.position.x - parent.position.x, 820)
+  assert.equal(descendant.position.x - removed.position.x, 410)
+  assert.ok(removed.position.x > h.canvasGroupBounds(cards)[0].right)
+  const first = plain(cards.map(card => card.position))
+  await h.resetCardPositions()
+  cards = setup()
+  assert.deepEqual(plain(cards.map(card => card.position)), first)
+  assert.equal(organization.cards['a:turn:2'].groupId, null)
+})
+
 test('tree grid matches a multi-partition conversation: continuation first, forks reserve their whole subtree', async () => {
   const h = graphHarness({ groups: [], cards: {}, sessions: {} })
   const specs = [
