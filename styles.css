@@ -742,7 +742,3 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
 [data-theme="dark"] .organization-dialog { background: #1b1c1f; color: #e2e8f0; border-color: #3a3f47; }
 
 .thread-card:not(.draft-card) .thread-card-head { padding-right: 38px; }
-.card-remove { position: absolute; top: 7px; right: 7px; z-index: 4; display: grid; place-items: center; width: 24px; height: 24px; min-height: 24px; padding: 0; border: 0; border-radius: 6px; background: #f1f5f9; color: #64748b; font-size: 18px; }
-.card-remove:hover { background: #fee2e2; color: #b91c1c; }
-[data-theme="dark"] .card-remove { background: #30343b; color: #cbd5e1; }
-[data-theme="dark"] .card-remove:hover { background: #492a2e; color: #fca5a5; }

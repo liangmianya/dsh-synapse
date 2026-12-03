@@ -508,45 +508,19 @@ test('focusing a draft avoids native scrolling and only pans the canvas enough t
   assert.equal(syncs, 1)
 })
 
-test('removing a card is durable and reversible without changing session messages, tags or group membership', async t => {
-  const { store, dataFile } = await fixture(t)
-  const workspace = await store.create('测试')
-  const item = await store.createThread(workspace.id, { title: '原始会话' })
-  await store.addMessage(item.id, '第一轮')
-  await store.addMessage(item.id, '第二轮')
-  const before = (await store.get(workspace.id)).threads
-  const id = `${item.id}:turn:0`
-  await store.updateOrganization(workspace.id, { cards: [{ id, hidden: true, tags: ['重点'], position: { x: 86, y: 82 } }] })
-  const restoredStore = new WorkspaceStore(dataFile)
-  assert.equal((await restoredStore.getOrganization(workspace.id)).cards[id].hidden, true)
-  assert.deepEqual((await restoredStore.get(workspace.id)).threads, before)
-  await assert.rejects(store.updateOrganization(workspace.id, { cards: [{ id, hidden: 'true' }] }), /布尔值/)
-  const organization = await store.updateOrganization(workspace.id, { cards: [{ id, hidden: false }] })
-  assert.equal(organization.cards[id].hidden, false)
-  assert.deepEqual(organization.cards[id].tags, ['重点'])
-  assert.deepEqual((await store.get(workspace.id)).threads, before)
-})
-
-test('removing a middle card keeps all other turns, descendants, positions and original lineage; restore brings only removed cards back', async () => {
-  const organization = { groups: [], cards: {}, sessions: {} }
+test('legacy removed cards are visible again with their positions, groups, tags and descendants intact', () => {
+  const organization = { groups: [{ id: 'g' }], sessions: {}, cards: {
+    'a:turn:2': { hidden: true, groupId: 'g', tags: ['重点'], position: { x: 900, y: 400 } },
+  } }
   const h = graphHarness(organization)
-  h.state.draft = null
-  const threads = [thread('a', null, [0, 2, 4].map(sourceSeq => ({ kind: 'user', sourceSeq, text: `问${sourceSeq}` }))), thread('b', 'a')]
-  const before = h.conversationCards(threads)
-  const positions = new Map(before.map(card => [card.id, plain(card.position)]))
-  h.canvasGraphCache = { allById: new Map(before.map(card => [card.id, card])) }
-  h.saveOrganization = async input => { for (const card of input.cards) organization.cards[card.id] = { ...organization.cards[card.id], ...card } }
-  h.closeCardInspector = () => { h.state.inspectorCardId = null }
-  vm.runInContext(snippet('function draftPlacement(', 'function draftCard(') + snippet('async function removeCanvasCard(', 'async function assignCanvasGroup('), h)
-  await h.removeCanvasCard('a:turn:2')
-  h.state.collapsedCardIds.add('a:turn:2')
-  const view = h.conversationGraphView(h.conversationCards(threads))
-  assert.deepEqual(Array.from(view.cards, card => card.id), ['a:turn:0', 'a:turn:4', 'b:turn:0'])
-  assert.equal(view.cards.find(card => card.id === 'a:turn:4').parentId, 'a:turn:2')
-  for (const card of view.cards) assert.deepEqual(plain(card.position), positions.get(card.id))
-  h.state.collapsedCardIds.clear()
-  await h.restoreCanvasCards()
-  assert.equal(h.conversationGraphView(h.conversationCards(threads)).cards.length, 4)
-  h.state.draft = { kind: 'continue', parentId: 'a', anchorId: 'a:turn:0' }
-  await assert.rejects(h.removeCanvasCard('a:turn:0'), /草稿/)
+  const threads = [thread('a', null, [0, 2, 4].map(sourceSeq => ({ kind: 'user', sourceSeq }))), thread('b', 'a')]
+  const cards = h.conversationCards(threads)
+  const view = h.conversationGraphView(cards)
+  assert.equal(view.cards.length, 4)
+  const restored = view.cards.find(card => card.id === 'a:turn:2')
+  assert.deepEqual(plain(restored.position), { x: 900, y: 400 })
+  assert.equal(restored.groupId, 'g')
+  assert.deepEqual(plain(restored.tags), ['重点'])
+  h.state.collapsedCardIds.add(restored.id)
+  assert.ok(!h.conversationGraphView(cards).cards.some(card => card.id === 'a:turn:4'))
 })

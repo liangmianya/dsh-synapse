@@ -269,7 +269,7 @@ function resetCardPositions() {
   const workspaceId = state.workspace.id
   const selectedOnly = state.selectedCardIds.size > 0
   const ids = new Set(selectedOnly ? state.selectedCardIds : (state.canvasCards ?? []).map(card => card.id))
-  const all = [...canvasGraphCache.allById.values()].filter(card => !card.hidden)
+  const all = [...canvasGraphCache.allById.values()]
   const targets = all.filter(card => ids.has(card.id))
   if (!targets.length) return Promise.resolve(false)
   if (targets.some(card => card.questionMessage?.pending)) return Promise.reject(new Error('请等待消息提交后再自动排版'))
@@ -1153,7 +1153,6 @@ function organizeConversationCards(cards, threads) {
         : pending?.turnIndex === item.turnIndex && Object.hasOwn(pending, 'groupId') ? pending.groupId
         : item.turnIndex > 0 && parent ? parent.groupId : Object.hasOwn(defaults, 'groupId') ? defaults.groupId : parent?.groupId ?? null
       if (!groupIds.has(item.groupId)) item.groupId = null
-      item.hidden = stored.hidden === true
       item.tags = stored.tags ?? defaults.tags ?? []
       const position = stored.position ?? (!item.positionLocked && item.turnIndex === 0 ? defaults.position : undefined)
       if (position) { item.position = { ...position }; item.positionLocked = true }
@@ -1299,7 +1298,6 @@ function scopedConversationCards(cards, threads, rootId = state.focusedThreadId)
 }
 
 function conversationGraphView(cards, collapsedCardIds = state.collapsedCardIds) {
-  const removedIds = new Set(cards.filter(card => card.hidden).map(card => card.id))
   const cardIds = new Set(cards.map(card => card.id))
   const childrenByParent = new Map()
   for (const card of cards) {
@@ -1312,7 +1310,7 @@ function conversationGraphView(cards, collapsedCardIds = state.collapsedCardIds)
   const hiddenIds = new Set()
   const cyclicCollapsedIds = new Set()
   for (const rootId of collapsedCardIds) {
-    if (!cardIds.has(rootId) || removedIds.has(rootId)) continue
+    if (!cardIds.has(rootId)) continue
     const visited = new Set([rootId])
     const pending = [rootId]
     while (pending.length > 0) {
@@ -1387,7 +1385,7 @@ function conversationGraphView(cards, collapsedCardIds = state.collapsedCardIds)
   }
 
   return {
-    cards: cards.filter(card => !card.hidden && !hiddenIds.has(card.id)),
+    cards: cards.filter(card => !hiddenIds.has(card.id)),
     childCounts: new Map(cards.map(card => [card.id, childrenByParent.get(card.id)?.length ?? 0])),
     descendantCounts,
   }
@@ -1442,7 +1440,6 @@ function conversationCard(card, graph, overview = false) {
       : `${renderMarkdown(answerText.slice(0, MAP_FACE_TEXT), !card.answer.pending)}${answerText.length > MAP_FACE_TEXT ? '<p class="card-face-notice">点击卡片查看完整回答</p>' : ''}${card.answer.pending ? '<p class="thread-answer-pending">正在回复</p>' : ''}`
   const question = String(card.question ?? '').slice(0, 800)
   return `<article class="thread-card ${selected}${overview ? ' card-overview' : ''}" data-card-id="${escapeHtml(card.id)}" data-position-key="${escapeHtml(card.positionKey)}" data-thread="${card.dshThreadId}" style="left:${card.position.x}px;top:${card.position.y}px;--thread-color:#3478f6">
-    <button class="card-remove" type="button" data-action="remove-card" data-card="${escapeHtml(card.id)}" aria-label="移出此卡片" title="仅移除此卡片，保留原对话，可恢复" ${card.questionMessage?.pending ? 'disabled' : ''}>×</button>
     <button class="node-handle" data-drag-card="${card.id}" aria-label="拖动 ${escapeHtml(question)}" title="拖动卡片"></button>
     ${continueButton}${foldButton}${branchButton}
     <div class="thread-card-head" data-card-drag-title><span class="topic-dot"></span><button class="thread-title" data-action="select-card" data-thread="${card.dshThreadId}" data-card="${escapeHtml(card.id)}" title="单击阅读 · 拖动移动 · 双击查看完整会话：${escapeHtml(question)}">${escapeHtml(question)}</button></div>
@@ -2095,7 +2092,7 @@ function draftPlacement(cards) {
   if (draft.kind === 'branch') {
     position.y += CARD_HEIGHT + CARD_GAP_Y
     for (const card of cards) {
-      if (!card.hidden && Math.abs(card.position.x - position.x) < CARD_WIDTH && card.position.y + CARD_HEIGHT > position.y) {
+      if (Math.abs(card.position.x - position.x) < CARD_WIDTH && card.position.y + CARD_HEIGHT > position.y) {
         position.y = card.position.y + CARD_HEIGHT + CARD_GAP_Y
       }
     }
@@ -2481,8 +2478,7 @@ function syncCanvasGroups() {
 
 function organizationToolbar() {
   const count = state.selectedCardIds.size
-  const removed = Object.values(state.workspace?.organization?.cards ?? {}).filter(card => card.hidden).length
-  return `<div class="canvas-organization-toolbar canvas-controls canvas-control-group" data-morph-key="organization-toolbar" aria-label="卡片分类操作"><span role="status" aria-live="polite">${count ? `已选 ${count} 张` : '框选卡片后分类'}</span><button type="button" data-action="layout" title="${count ? '只排版选中卡片，保留其他位置' : '按会话树对齐行列，追问向右，分支向下'}" ${state.draft || state.organizationPending || !(state.canvasCards?.length) ? 'disabled' : ''}>${count ? '排版选中' : '自动排版'}</button><button type="button" data-action="edit-organization" data-kind="create" ${!count || state.organizationPending ? 'disabled' : ''}>新建分区</button><button type="button" data-action="edit-organization" data-kind="assign" ${!count || !state.workspace?.organization?.groups.length || state.organizationPending ? 'disabled' : ''}>加入分区</button><button type="button" data-action="edit-organization" data-kind="remove" ${!count || state.organizationPending ? 'disabled' : ''}>移出分区</button><button type="button" data-action="edit-organization" data-kind="tags" ${!count || state.organizationPending ? 'disabled' : ''}>标签</button>${removed ? `<button type="button" data-action="restore-cards" ${state.organizationPending ? 'disabled' : ''} title="恢复此工作区全部移出的卡片">恢复移出卡片（${removed}）</button>` : ''}</div>`
+  return `<div class="canvas-organization-toolbar canvas-controls canvas-control-group" data-morph-key="organization-toolbar" aria-label="卡片分类操作"><span role="status" aria-live="polite">${count ? `已选 ${count} 张` : '框选卡片后分类'}</span><button type="button" data-action="layout" title="${count ? '只排版选中卡片，保留其他位置' : '按会话树对齐行列，追问向右，分支向下'}" ${state.draft || state.organizationPending || !(state.canvasCards?.length) ? 'disabled' : ''}>${count ? '排版选中' : '自动排版'}</button><button type="button" data-action="edit-organization" data-kind="create" ${!count || state.organizationPending ? 'disabled' : ''}>新建分区</button><button type="button" data-action="edit-organization" data-kind="assign" ${!count || !state.workspace?.organization?.groups.length || state.organizationPending ? 'disabled' : ''}>加入分区</button><button type="button" data-action="edit-organization" data-kind="remove" ${!count || state.organizationPending ? 'disabled' : ''}>移出分区</button><button type="button" data-action="edit-organization" data-kind="tags" ${!count || state.organizationPending ? 'disabled' : ''}>标签</button></div>`
 }
 
 function syncOrganizationToolbar() {
@@ -2493,20 +2489,6 @@ function syncOrganizationToolbar() {
 function organizationFilter() {
   const tags = [...new Set((canvasGraphCache ? [...canvasGraphCache.allById.values()] : []).flatMap(card => card.tags ?? []))].sort()
   return styledSelect({ id: 'canvas-tag-filter', label: '筛选标签', value: state.tagFilter ?? '', options: [{ value: '', label: '全部标签' }, ...tags.map(tag => ({ value: tag, label: tag }))], attributes: 'data-tag-filter' })
-}
-
-async function removeCanvasCard(id) {
-  const card = canvasGraphCache?.allById.get(id)
-  if (!card) throw new Error('卡片不存在，请刷新后重试')
-  if (card.questionMessage?.pending) throw new Error('请等待消息提交后再移出卡片')
-  if (state.draft && draftPlacement([...canvasGraphCache.allById.values()])?.parent.id === id) throw new Error('请先完成或取消基于此卡片的草稿')
-  await saveOrganization({ cards: [{ id, hidden: true, position: { ...card.position } }] })
-  if (state.inspectorCardId === id) closeCardInspector({ animate: false })
-}
-
-function restoreCanvasCards() {
-  const ids = Object.entries(state.workspace?.organization?.cards ?? {}).filter(([, card]) => card.hidden).map(([id]) => id)
-  return saveOrganization({ cards: ids.map(id => ({ id, hidden: false })) })
 }
 
 async function assignCanvasGroup(ids, groupId) {
@@ -3877,8 +3859,6 @@ app.addEventListener('click', async event => {
   }
   const thread = state.workspace?.threads.find(item => item.id === button.dataset.thread)
   try {
-    if (button.dataset.action === 'remove-card') { await removeCanvasCard(button.dataset.card); return }
-    if (button.dataset.action === 'restore-cards') { await restoreCanvasCards(); return }
     if (button.dataset.action === 'edit-organization') { openOrganizationDialog(button.dataset.kind, button.dataset.group); return }
     if (button.dataset.action === 'retry-organization') {
       if (state.organizationRetry?.workspaceId === state.workspace?.id) await saveOrganization(state.organizationRetry.input)
