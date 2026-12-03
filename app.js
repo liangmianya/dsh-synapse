@@ -263,12 +263,12 @@ function rememberCardPosition(cardId, position, aliases = []) {
   for (const alias of aliases) state.cardPositions.set(alias, { x: Math.round(position.x), y: Math.round(position.y) })
 }
 
-function resetCardPositions() {
+function resetCardPositions({ automatic = false } = {}) {
   if (!state.workspace || !canvasGraphCache || state.organizationPending) return Promise.resolve(false)
   if (state.draft) return Promise.reject(new Error('请先完成或取消草稿，再自动排版'))
   const workspaceId = state.workspace.id
-  const selectedOnly = state.selectedCardIds.size > 0
-  const ids = new Set(selectedOnly ? state.selectedCardIds : (state.canvasCards ?? []).map(card => card.id))
+  const selectedOnly = !automatic && state.selectedCardIds.size > 0
+  const ids = new Set(automatic ? canvasGraphCache.allById.keys() : selectedOnly ? state.selectedCardIds : (state.canvasCards ?? []).map(card => card.id))
   const all = [...canvasGraphCache.allById.values()]
   const targets = all.filter(card => ids.has(card.id))
   if (!targets.length) return Promise.resolve(false)
@@ -2201,6 +2201,34 @@ function ensureCanvasGraph(threads) {
   state.canvasCardsById = new Map(graph.cards.map(card => [card.id, card]))
   for (const id of state.selectedCardIds) if (!state.canvasCardsById.has(id)) state.selectedCardIds.delete(id)
   state.canvasGraph = graph
+  scheduleNewCardLayout(allCards)
+}
+
+let canvasAutoLayout = { workspaceId: null, keys: new Set(), requested: false, timer: 0 }
+function scheduleNewCardLayout(cards) {
+  const workspaceId = state.workspace?.id
+  const keys = new Set(cards.map(card => card.positionKey ?? card.id))
+  if (canvasAutoLayout.workspaceId !== workspaceId) {
+    window.clearTimeout(canvasAutoLayout.timer)
+    canvasAutoLayout = { workspaceId, keys, requested: false, timer: 0 }
+    return
+  }
+  if ([...keys].some(key => !canvasAutoLayout.keys.has(key))) canvasAutoLayout.requested = true
+  canvasAutoLayout.keys = keys
+  if (!canvasAutoLayout.requested || canvasAutoLayout.timer) return
+  const run = () => {
+    canvasAutoLayout.timer = 0
+    if (state.workspace?.id !== workspaceId) return
+    if (state.draft || state.dragging || state.canvasGesture || state.organizationPending || state.organizationRetry
+      || !state.mapVisible || state.mode !== 'canvas' || document.hidden
+      || [...(canvasGraphCache?.allById.values() ?? [])].some(card => card.questionMessage?.pending)) {
+      canvasAutoLayout.timer = window.setTimeout(run, 200)
+      return
+    }
+    canvasAutoLayout.requested = false
+    void resetCardPositions({ automatic: true }).catch(setError)
+  }
+  canvasAutoLayout.timer = window.setTimeout(run, 100)
 }
 
 function canvasWorldBounds(margin = 0) {

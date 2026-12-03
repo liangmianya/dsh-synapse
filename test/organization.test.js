@@ -284,7 +284,7 @@ test('automatic layout aligns the conversation tree, saves positions only and li
   Object.assign(h, { canvasGraphCache: { allById: new Map(cards.map(card => [card.id, card])) },
     document: { querySelector: () => null }, rememberCardPosition() {}, persistCardPositions() {}, render() {}, fitCanvasCards() {},
     saveOrganization: async input => { writes = plain(input.cards) } })
-  vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('function resetCardPositions()', 'function resetCanvasCamera()'), h)
+  vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('function resetCardPositions(', 'function resetCanvasCamera()'), h)
   await h.resetCardPositions()
   assert.equal(writes.length, 3)
   assert.ok(writes.every(card => Object.keys(card).sort().join() === 'id,position'))
@@ -296,6 +296,8 @@ test('automatic layout aligns the conversation tree, saves positions only and li
   h.state.selectedCardIds.add(cards[0].id)
   await h.resetCardPositions()
   assert.deepEqual(writes.map(card => card.id), [cards[0].id])
+  await h.resetCardPositions({ automatic: true })
+  assert.equal(writes.length, 3)
   h.state.draft = { kind: 'branch' }
   await assert.rejects(h.resetCardPositions(), /草稿/)
 })
@@ -315,7 +317,7 @@ test('automatic layout retains the extra column of an ungrouped turn and its des
   setup()
   Object.assign(h, { rememberCardPosition() {}, persistCardPositions() {}, render() {}, fitCanvasCards() {},
     saveOrganization: async input => { for (const card of input.cards) organization.cards[card.id] = { ...organization.cards[card.id], ...plain(card) } } })
-  vm.runInContext(snippet('function resetCardPositions()', 'function resetCanvasCamera()') + snippet('function canvasGroupBounds(', 'function syncCanvasGroups('), h)
+  vm.runInContext(snippet('function resetCardPositions(', 'function resetCanvasCamera()') + snippet('function canvasGroupBounds(', 'function syncCanvasGroups('), h)
   await h.resetCardPositions()
   let cards = setup()
   const parent = cards.find(card => card.id === 'a:turn:0')
@@ -352,7 +354,7 @@ test('layout keeps non-members outside a frame extended by later member turns, i
     for (const card of before) h.state.cardPositions.set(card.id, { ...card.position })
     Object.assign(h, { rememberCardPosition() {}, persistCardPositions() {}, render() {}, fitCanvasCards() {},
       saveOrganization: async input => { for (const card of input.cards) organization.cards[card.id] = { ...organization.cards[card.id], ...plain(card) } } })
-    vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('function resetCardPositions()', 'function resetCanvasCamera()'), h)
+    vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('function resetCardPositions(', 'function resetCanvasCamera()'), h)
     await h.resetCardPositions()
     let cards = setup()
     const frame = h.canvasGroupBounds(cards)[0]
@@ -392,7 +394,7 @@ test('tree grid matches a multi-partition conversation: continuation first, fork
   const fork = cards.splice(cards.findIndex(card => card.id === 'fork'), 1)[0]
   cards.unshift(fork)
   h.canvasGraphCache.allById = new Map(cards.map(card => [card.id, card]))
-  vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('function resetCardPositions()', 'function resetCanvasCamera()'), h)
+  vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('function resetCardPositions(', 'function resetCanvasCamera()'), h)
   await h.resetCardPositions()
   for (const [id, , , column, row] of specs) {
     assert.deepEqual(writes.find(card => card.id === id).position, { x: 86 + column * 410, y: 82 + row * 380 }, id)
@@ -446,7 +448,7 @@ test('automatic layout keeps cross-partition ancestry left to right even when ch
   Object.assign(h, { canvasGraphCache: { allById: new Map(cards.map(card => [card.id, card])) },
     document: { querySelector: () => null }, rememberCardPosition() {}, persistCardPositions() {}, render() {}, fitCanvasCards() {},
     saveOrganization: async input => { updates = input.cards } })
-  vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('function resetCardPositions()', 'function resetCanvasCamera()'), h)
+  vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('function resetCardPositions(', 'function resetCanvasCamera()'), h)
   await h.resetCardPositions()
   const positions = new Map(updates.map(card => [card.id, card.position]))
   for (const card of cards) if (card.parentId) {
@@ -647,4 +649,46 @@ test('card corner badges show current partition names or ungrouped in normal and
     card.groupId = 'g'
     organization.groups[0].title = '分区<测试>'
   }
+})
+
+test('new-card automatic layout runs once per added turn, coalesces additions and waits for draft or durable IDs', () => {
+  const timers = new Map(), calls = []
+  let next = 1
+  const h = vm.createContext({ Set, state: { workspace: { id: 'a' }, mapVisible: true, mode: 'canvas' }, document: { hidden: false },
+    window: { setTimeout(fn) { const id = next++; timers.set(id, fn); return id }, clearTimeout(id) { timers.delete(id) } },
+    canvasGraphCache: { allById: new Map() }, resetCardPositions: options => { calls.push(plain(options)); return Promise.resolve(true) }, setError(error) { throw error } })
+  vm.runInContext(snippet('let canvasAutoLayout =', 'function canvasWorldBounds('), h)
+  const observe = cards => {
+    h.canvasGraphCache.allById = new Map(cards.map(card => [card.id, card]))
+    h.scheduleNewCardLayout(cards)
+  }
+  const tick = () => { const [id, fn] = timers.entries().next().value; timers.delete(id); fn() }
+  const first = { id: 'a:turn:0', positionKey: 'a:turn-index:0' }
+  observe([first])
+  assert.equal(timers.size, 0)
+  const pending = { id: 'a:turn:1', positionKey: 'a:turn-index:1', questionMessage: { pending: true } }
+  observe([first, pending])
+  observe([first, pending])
+  assert.equal(timers.size, 1)
+  tick()
+  assert.equal(calls.length, 0)
+  const durable = { ...pending, id: 'a:turn:42', questionMessage: { pending: false } }
+  h.state.draft = { kind: 'branch' }
+  observe([first, durable])
+  tick()
+  assert.equal(calls.length, 0)
+  h.state.draft = null
+  tick()
+  assert.deepEqual(calls, [{ automatic: true }])
+  observe([first, durable])
+  assert.equal(timers.size, 0)
+  observe([first, durable, { id: 'child:turn:0' }])
+  observe([first, durable, { id: 'child:turn:0' }, { id: 'other:turn:0' }])
+  tick()
+  assert.equal(calls.length, 2)
+  observe([first, durable, { id: 'new:turn:0' }])
+  h.state.workspace = { id: 'b' }
+  observe([{ id: 'existing:turn:0' }])
+  assert.equal(timers.size, 0)
+  assert.equal(calls.length, 2)
 })
