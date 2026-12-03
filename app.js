@@ -273,54 +273,47 @@ function resetCardPositions() {
   const targets = all.filter(card => ids.has(card.id))
   if (!targets.length) return Promise.resolve(false)
   if (targets.some(card => card.questionMessage?.pending)) return Promise.reject(new Error('请等待消息提交后再自动排版'))
-  const partitions = new Map()
+  const byId = new Map(targets.map(card => [card.id, card]))
+  const children = new Map()
   for (const card of targets) {
-    const key = card.groupId ? `group:${card.groupId}` : `thread:${card.dshThreadId}`
-    if (!partitions.has(key)) partitions.set(key, [])
-    partitions.get(key).push(card)
+    if (!byId.has(card.parentId)) continue
+    if (!children.has(card.parentId)) children.set(card.parentId, [])
+    children.get(card.parentId).push(card)
   }
-  // Lay out each partition independently so global session lanes cannot stretch its frame across other groups.
-  const blocks = [...partitions.values()].map(members => {
-    const memberIds = new Set(members.map(card => card.id))
-    const threadIds = new Set(members.map(card => card.dshThreadId))
-    const cards = members.map(card => ({ ...card, position: { ...card.position }, positionLocked: false,
-      parentId: memberIds.has(card.parentId) ? card.parentId : null }))
-    const threads = state.workspace.threads.filter(thread => threadIds.has(thread.id))
-      .map(thread => ({ ...thread, parentId: threadIds.has(thread.parentId) ? thread.parentId : null }))
-    layoutConversationGraph(cards, threads)
-    const left = Math.min(...cards.map(card => card.position.x)), top = Math.min(...cards.map(card => card.position.y))
-    const width = Math.max(...cards.map(card => card.position.x)) - left + CARD_WIDTH + 56
-    const height = Math.max(...cards.map(card => card.position.y)) - top + CARD_HEIGHT + 92
-    return { cards, left, top, width, height }
-  })
-  const origin = selectedOnly ? { x: Math.min(...targets.map(card => card.position.x)) - 28, y: Math.min(...targets.map(card => card.position.y)) - 64 } : { x: 58, y: 18 }
-  const fixed = all.filter(card => !ids.has(card.id))
-  const movingGroups = new Set(targets.map(card => card.groupId))
-  const obstacles = fixed.map(card => ({ left: card.position.x, top: card.position.y, right: card.position.x + CARD_WIDTH, bottom: card.position.y + CARD_HEIGHT }))
-  for (const group of canvasGroupBounds(fixed)) if (group.count && !movingGroups.has(group.id)) obstacles.push(group)
-  const blockByCard = new Map(blocks.flatMap(block => block.cards.map(card => [card.id, block])))
-  for (const block of blocks) {
-    block.parents = new Set(block.cards.map(card => blockByCard.get(canvasGraphCache.allById.get(card.id)?.parentId)).filter(parent => parent && parent !== block))
+  for (const siblings of children.values()) {
+    siblings.sort((a, b) => Number(b.dshThreadId === byId.get(b.parentId).dshThreadId)
+      - Number(a.dshThreadId === byId.get(a.parentId).dshThreadId))
   }
-  const remaining = new Set(blocks), placed = new Map(), updates = []
-  // shortcut: scan blocks for ready parents; use a topological queue if maps grow beyond hundreds of partitions.
-  while (remaining.size) {
-    // A partition can combine both sides of a conversation cycle; break that cycle deterministically.
-    const block = [...remaining].find(candidate => [...candidate.parents].every(parent => placed.has(parent))) ?? remaining.values().next().value
-    const parents = [...block.parents].map(parent => placed.get(parent)).filter(Boolean)
-    const x = parents.length ? Math.max(...parents.map(parent => parent.right)) + 84 : origin.x
-    let y = parents.length ? Math.max(...parents.map(parent => parent.top)) : origin.y
-    while (true) {
-      const collisions = obstacles.filter(other => x < other.right && x + block.width > other.left && y < other.bottom && y + block.height > other.top)
-      if (!collisions.length) break
-      y = Math.max(...collisions.map(other => other.bottom)) + 84
+  const origin = selectedOnly ? { x: Math.min(...targets.map(card => card.position.x)), y: Math.min(...targets.map(card => card.position.y)) } : { x: 86, y: 82 }
+  // Leave room for partition headers between rows; partitions never determine tree depth.
+  const rowStep = CARD_HEIGHT + Math.max(CARD_GAP_Y, 104)
+  const visited = new Set(), updates = []
+  let row = 0
+  const roots = [...targets.filter(card => !byId.has(card.parentId)), ...targets]
+  for (const root of roots) {
+    if (visited.has(root.id)) continue
+    if (updates.length) row++
+    const stack = [{ card: root, column: 0, newRow: false }]
+    while (stack.length) {
+      const { card, column, newRow } = stack.pop()
+      if (visited.has(card.id)) continue
+      visited.add(card.id)
+      if (newRow) row++
+      updates.push({ id: card.id, position: { x: origin.x + column * 365, y: origin.y + row * rowStep } })
+      const descendants = children.get(card.id) ?? []
+      for (let index = descendants.length - 1; index >= 0; index--) {
+        const child = descendants[index]
+        stack.push({ card: child, column: column + 1, newRow: index > 0 || child.dshThreadId !== card.dshThreadId })
+      }
     }
-    for (const card of block.cards) updates.push({ id: card.id, position: { x: x + 28 + card.position.x - block.left, y: y + 64 + card.position.y - block.top } })
-    const bounds = { left: x, top: y, right: x + block.width, bottom: y + block.height }
-    obstacles.push(bounds)
-    placed.set(block, bounds)
-    remaining.delete(block)
   }
+  // Selected-only layout moves the tree as one unit so fixed cards cannot break its grid.
+  const occupied = new SynapseCache.RegionIndex()
+  for (const card of all) if (!ids.has(card.id)) occupied.set(card)
+  let offset = 0
+  while (updates.some(card => occupied.query({ left: card.position.x, right: card.position.x + CARD_WIDTH,
+    top: card.position.y + offset, bottom: card.position.y + offset + CARD_HEIGHT }).length)) offset += rowStep
+  for (const card of updates) card.position.y += offset
   return saveOrganization({ cards: updates }).then(() => {
     if (state.workspace?.id !== workspaceId) return false
     for (const update of updates) rememberCardPosition(update.id, update.position, [canvasGraphCache?.allById.get(update.id)?.positionKey].filter(Boolean))
@@ -2483,7 +2476,7 @@ function syncCanvasGroups() {
 function organizationToolbar() {
   const count = state.selectedCardIds.size
   const removed = Object.values(state.workspace?.organization?.cards ?? {}).filter(card => card.hidden).length
-  return `<div class="canvas-organization-toolbar canvas-controls canvas-control-group" data-morph-key="organization-toolbar" aria-label="卡片分类操作"><span role="status" aria-live="polite">${count ? `已选 ${count} 张` : '框选卡片后分类'}</span><button type="button" data-action="layout" title="${count ? '只排版选中卡片，保留其他位置' : '排版当前地图，分区分别整理'}" ${state.draft || state.organizationPending || !(state.canvasCards?.length) ? 'disabled' : ''}>${count ? '排版选中' : '自动排版'}</button><button type="button" data-action="edit-organization" data-kind="create" ${!count || state.organizationPending ? 'disabled' : ''}>新建分区</button><button type="button" data-action="edit-organization" data-kind="assign" ${!count || !state.workspace?.organization?.groups.length || state.organizationPending ? 'disabled' : ''}>加入分区</button><button type="button" data-action="edit-organization" data-kind="remove" ${!count || state.organizationPending ? 'disabled' : ''}>移出分区</button><button type="button" data-action="edit-organization" data-kind="tags" ${!count || state.organizationPending ? 'disabled' : ''}>标签</button>${removed ? `<button type="button" data-action="restore-cards" ${state.organizationPending ? 'disabled' : ''} title="恢复此工作区全部移出的卡片">恢复移出卡片（${removed}）</button>` : ''}</div>`
+  return `<div class="canvas-organization-toolbar canvas-controls canvas-control-group" data-morph-key="organization-toolbar" aria-label="卡片分类操作"><span role="status" aria-live="polite">${count ? `已选 ${count} 张` : '框选卡片后分类'}</span><button type="button" data-action="layout" title="${count ? '只排版选中卡片，保留其他位置' : '按会话树对齐行列，追问向右，分支向下'}" ${state.draft || state.organizationPending || !(state.canvasCards?.length) ? 'disabled' : ''}>${count ? '排版选中' : '自动排版'}</button><button type="button" data-action="edit-organization" data-kind="create" ${!count || state.organizationPending ? 'disabled' : ''}>新建分区</button><button type="button" data-action="edit-organization" data-kind="assign" ${!count || !state.workspace?.organization?.groups.length || state.organizationPending ? 'disabled' : ''}>加入分区</button><button type="button" data-action="edit-organization" data-kind="remove" ${!count || state.organizationPending ? 'disabled' : ''}>移出分区</button><button type="button" data-action="edit-organization" data-kind="tags" ${!count || state.organizationPending ? 'disabled' : ''}>标签</button>${removed ? `<button type="button" data-action="restore-cards" ${state.organizationPending ? 'disabled' : ''} title="恢复此工作区全部移出的卡片">恢复移出卡片（${removed}）</button>` : ''}</div>`
 }
 
 function syncOrganizationToolbar() {

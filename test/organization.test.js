@@ -240,7 +240,7 @@ test('a continuation follows its moved parent, avoids saved obstacles, and keeps
   for (const old of before) assert.deepEqual(plain(committed.find(card => card.id === old.id).position), plain(old.position))
 })
 
-test('automatic layout packs groups separately, saves positions only and limits selected edits', async () => {
+test('automatic layout aligns the conversation tree, saves positions only and limits selected edits', async () => {
   const org = { groups: [{ id: 'g', position: { x: 0, y: 0 } }, { id: 'h', position: { x: 0, y: 0 } }], sessions: { a: { groupId: 'g' }, b: { groupId: 'h' } }, cards: {} }
   const h = graphHarness(org)
   const threads = [thread('a', null, [{ kind: 'user', sourceSeq: 0 }, { kind: 'user', sourceSeq: 2 }]), thread('b')]
@@ -265,6 +265,38 @@ test('automatic layout packs groups separately, saves positions only and limits 
   assert.deepEqual(writes.map(card => card.id), [cards[0].id])
   h.state.draft = { kind: 'branch' }
   await assert.rejects(h.resetCardPositions(), /草稿/)
+})
+
+test('tree grid matches a multi-partition conversation: continuation first, forks reserve their whole subtree', async () => {
+  const h = graphHarness({ groups: [], cards: {}, sessions: {} })
+  const specs = [
+    ['root', null, 'main', 0, 0], ['hello', 'root', 'main', 1, 0],
+    ['123', 'hello', 'main', 2, 0], ['ok', '123', 'main', 3, 0], ['last', 'ok', 'main', 4, 0],
+    ['fork', 'ok', 'fork', 4, 1], ['21', 'ok', '21', 4, 2], ['hi', 'hello', 'hi', 2, 3],
+    ['time', 'root', 'time', 1, 4], ['reply', 'time', 'time', 2, 4],
+    ['one', 'time', 'one', 2, 5], ['branch-ok', 'time', 'branch-ok', 2, 6],
+  ]
+  // Put branches before continuations to verify that arrival order does not choose the main row.
+  const cards = [...specs].reverse().map(([id, parentId, dshThreadId]) => ({ id, parentId, dshThreadId, groupId: id.length % 2 ? 'blue' : 'purple', position: { x: 9000, y: 9000 } }))
+  Object.assign(h.state.workspace, { id: 'test' })
+  Object.assign(h.state, { selectedCardIds: new Set(), canvasCards: cards })
+  let writes
+  Object.assign(h, { canvasGraphCache: { allById: new Map(cards.map(card => [card.id, card])) },
+    rememberCardPosition() {}, persistCardPositions() {}, render() {}, fitCanvasCards() {},
+    saveOrganization: async input => { writes = plain(input.cards) } })
+  // Stable sibling order follows the source order; continuation is always promoted ahead of forks.
+  cards.reverse()
+  const fork = cards.splice(cards.findIndex(card => card.id === 'fork'), 1)[0]
+  cards.unshift(fork)
+  h.canvasGraphCache.allById = new Map(cards.map(card => [card.id, card]))
+  vm.runInContext(snippet('function resetCardPositions()', 'function resetCanvasCamera()'), h)
+  await h.resetCardPositions()
+  for (const [id, , , column, row] of specs) {
+    assert.deepEqual(writes.find(card => card.id === id).position, { x: 86 + column * 365, y: 82 + row * 380 }, id)
+  }
+  const first = JSON.stringify(writes)
+  await h.resetCardPositions()
+  assert.equal(JSON.stringify(writes), first)
 })
 
 function branchDraftHarness() {
