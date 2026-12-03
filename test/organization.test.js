@@ -208,10 +208,13 @@ test('assigning selected turns to a group preserves positions, branch lanes, cam
   h.saveOrganization = async input => {
     for (const card of input.cards) organization.cards[card.id] = { ...card }
   }
+  let scheduled = 0
+  h.scheduleNewCardLayout = (cards, force) => { assert.equal(force, true); scheduled++; assert.equal(cards.length, before.length) }
   h.render = () => { throw new Error('group assignment must not reframe the map') }
   h.fitCanvasCards = h.render
   vm.runInContext(snippet('async function assignCanvasGroup(', 'function openOrganizationDialog('), h)
   await h.assignCanvasGroup(['a:turn:2', 'b:turn:0'], 'g')
+  assert.equal(scheduled, 1)
   const after = h.conversationCards(threads)
   assert.deepEqual(plain(after.map(card => card.position)), plain(before.map(card => card.position)))
   assert.ok(after[2].position.y > after[1].position.y)
@@ -232,9 +235,12 @@ test('leaving a partition shifts one or several cards exactly one column and pre
     ]
     const before = JSON.stringify(cards)
     let writes
+    let scheduled = 0
+    h.scheduleNewCardLayout = (cards, force) => { assert.equal(force, true); scheduled++ }
     Object.assign(h, { canvasGraphCache: { allById: new Map(cards.map(card => [card.id, card])) }, saveOrganization: async input => { writes = plain(input.cards) } })
     vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('async function assignCanvasGroup(', 'function openOrganizationDialog('), h)
     await h.assignCanvasGroup(ids, null)
+    assert.equal(scheduled, 1)
     assert.deepEqual(writes.map(card => card.id), ids)
     const offsets = new Set()
     for (const update of writes) {
@@ -248,6 +254,7 @@ test('leaving a partition shifts one or several cards exactly one column and pre
     assert.equal(JSON.stringify(cards), before)
     h.saveOrganization = async () => { throw new Error('disk full') }
     await assert.rejects(h.assignCanvasGroup(ids, null), /disk full/)
+    assert.equal(scheduled, 1)
     assert.equal(JSON.stringify(cards), before)
   }
 })
@@ -691,4 +698,9 @@ test('new-card automatic layout runs once per added turn, coalesces additions an
   observe([{ id: 'existing:turn:0' }])
   assert.equal(timers.size, 0)
   assert.equal(calls.length, 2)
+  h.scheduleNewCardLayout([{ id: 'existing:turn:0' }], true)
+  h.scheduleNewCardLayout([{ id: 'existing:turn:0' }], true)
+  assert.equal(timers.size, 1)
+  tick()
+  assert.equal(calls.length, 3)
 })

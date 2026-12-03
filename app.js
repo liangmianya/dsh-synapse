@@ -2205,15 +2205,15 @@ function ensureCanvasGraph(threads) {
 }
 
 let canvasAutoLayout = { workspaceId: null, keys: new Set(), requested: false, timer: 0 }
-function scheduleNewCardLayout(cards) {
+function scheduleNewCardLayout(cards, force = false) {
   const workspaceId = state.workspace?.id
   const keys = new Set(cards.map(card => card.positionKey ?? card.id))
   if (canvasAutoLayout.workspaceId !== workspaceId) {
     window.clearTimeout(canvasAutoLayout.timer)
     canvasAutoLayout = { workspaceId, keys, requested: false, timer: 0 }
-    return
+    if (!force) return
   }
-  if ([...keys].some(key => !canvasAutoLayout.keys.has(key))) canvasAutoLayout.requested = true
+  if (force || [...keys].some(key => !canvasAutoLayout.keys.has(key))) canvasAutoLayout.requested = true
   canvasAutoLayout.keys = keys
   if (!canvasAutoLayout.requested || canvasAutoLayout.timer) return
   const run = () => {
@@ -2544,6 +2544,7 @@ function organizationFilter() {
 }
 
 async function assignCanvasGroup(ids, groupId) {
+  const workspaceId = state.workspace?.id
   const updates = ids.map(id => {
     const card = canvasGraphCache.allById.get(id)
     if (!card) throw new Error('卡片已不在当前工作区，请重新选择')
@@ -2555,6 +2556,7 @@ async function assignCanvasGroup(ids, groupId) {
     }
   }
   await saveOrganization({ cards: updates })
+  if (state.workspace?.id === workspaceId) scheduleNewCardLayout([...canvasGraphCache.allById.values()], true)
 }
 
 function openOrganizationDialog(kind, groupId) {
