@@ -858,9 +858,12 @@ function settlePendingReply(thread, messages) {
   const userIndex = pendingUserIndex(messages, pending)
   if (userIndex === -1 || !messages.slice(userIndex + 1).some(message => message.kind === 'error' || message.kind === 'assistant' && message.text?.trim())) return false
   if ((pending.position || Object.hasOwn(pending, 'groupId')) && Number.isInteger(messages[userIndex].sourceSeq)) {
-    void saveOrganization({ cards: [{ id: `${thread.id}:turn:${messages[userIndex].sourceSeq}`,
-      ...(pending.position ? { position: pending.position } : {}),
-      ...(Object.hasOwn(pending, 'groupId') ? { groupId: pending.groupId } : {}) }] }).catch(setError)
+    const id = `${thread.id}:turn:${messages[userIndex].sourceSeq}`
+    const stored = state.workspace?.organization?.cards[id] ?? {}
+    // Layout or regrouping during a reply takes precedence over the original draft.
+    void saveOrganization({ cards: [{ id,
+      ...(pending.position ? { position: stored.position ?? pending.position } : {}),
+      ...(Object.hasOwn(pending, 'groupId') ? { groupId: Object.hasOwn(stored, 'groupId') ? stored.groupId : pending.groupId } : {}) }] }).catch(setError)
   }
   state.pendingReplies.delete(thread.dshSessionId)
   return true

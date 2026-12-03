@@ -711,3 +711,21 @@ test('new-card automatic layout runs once per added turn, coalesces additions an
   tick()
   assert.equal(calls.length, 3)
 })
+
+test('reply completion keeps newer layout and membership instead of restoring the fork or follow-up draft', () => {
+  for (const kind of ['fork', 'follow-up']) {
+    const writes = []
+    const id = `${kind}:turn:42`
+    const position = { x: 1726, y: 842 }
+    const h = vm.createContext({ Date, state: {
+      workspace: { organization: { cards: { [id]: { position, groupId: null } } } },
+      pendingReplies: new Map([['session', { text: '问题', at: Date.now(), position: { x: 906, y: 780 }, groupId: 'old' }]]),
+    }, saveOrganization: async input => writes.push(plain(input)), setError(error) { throw error } })
+    vm.runInContext(snippet('function pendingUserIndex(', 'function messagesFor('), h)
+    const messages = [{ kind: 'user', sourceSeq: 42, text: '问题', at: new Date().toISOString() }, { kind: 'assistant', text: '回复完成' }]
+    assert.equal(h.settlePendingReply({ id: kind, dshSessionId: 'session' }, messages), true)
+    assert.deepEqual(writes, [{ cards: [{ id, position, groupId: null }] }])
+    assert.equal(h.settlePendingReply({ id: kind, dshSessionId: 'session' }, messages), false)
+    assert.equal(writes.length, 1)
+  }
+})
