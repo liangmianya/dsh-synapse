@@ -2550,11 +2550,6 @@ async function assignCanvasGroup(ids, groupId) {
     if (!card) throw new Error('卡片已不在当前工作区，请重新选择')
     return { id, groupId, position: { ...card.position } }
   })
-  if (groupId === null) {
-    for (const card of updates) {
-      if (canvasGraphCache.allById.get(card.id).groupId != null) card.position.x += CARD_WIDTH + 100
-    }
-  }
   await saveOrganization({ cards: updates })
   if (state.workspace?.id === workspaceId) scheduleNewCardLayout([...canvasGraphCache.allById.values()], true)
 }
@@ -2575,7 +2570,7 @@ function openOrganizationDialog(kind, groupId) {
   const nameField = ['create', 'rename'].includes(kind) ? `<label>分区名称<input name="title" maxlength="80" required value="${escapeHtml(group?.title ?? '')}" autofocus></label>` : ''
   const groupField = kind === 'assign' ? `<label>目标分区${styledSelect({ id: 'organization-group', label: '目标分区', value: groups[0]?.id, options: groups.map(item => ({ value: item.id, label: item.title })), attributes: 'name="group"' })}</label>` : ''
   const tagsField = kind === 'tags' ? `<label>标签<input name="tags" maxlength="320" placeholder="多个标签用逗号分隔" required autofocus></label><label>操作${styledSelect({ id: 'organization-tags-mode', label: '标签操作', value: 'add', options: [{ value: 'add', label: '添加标签' }, { value: 'remove', label: '移除标签' }], attributes: 'name="mode"' })}</label>` : ''
-  dialog.innerHTML = `<form><h2 id="organization-dialog-title">${titles[kind]}</h2>${nameField}${groupField}${tagsField}<p>${kind === 'delete' ? `删除“${escapeHtml(group.title)}”的分区框，卡片和对话都会保留。` : kind === 'remove' ? `将 ${ids.length} 张卡片移出分区并向右移动一列，保留上下排列、标签和连线。` : '分区和标签仅用于整理，不改变对话上下文。'}</p><p class="organization-dialog-error" role="alert"></p><footer><button type="button" data-cancel>取消</button><button class="primary" type="submit">${kind === 'delete' ? '删除分区' : '保存'}</button></footer></form>`
+  dialog.innerHTML = `<form><h2 id="organization-dialog-title">${titles[kind]}</h2>${nameField}${groupField}${tagsField}<p>${kind === 'delete' ? `删除“${escapeHtml(group.title)}”的分区框，卡片和对话都会保留。` : kind === 'remove' ? `将 ${ids.length} 张卡片移出分区，保存后自动排版，保留标签和连线。` : '分区和标签仅用于整理，不改变对话上下文。'}</p><p class="organization-dialog-error" role="alert"></p><footer><button type="button" data-cancel>取消</button><button class="primary" type="submit">${kind === 'delete' ? '删除分区' : '保存'}</button></footer></form>`
   document.body.append(dialog)
   syncSelectControls(dialog)
   dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close())

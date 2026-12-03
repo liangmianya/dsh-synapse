@@ -222,7 +222,7 @@ test('assigning selected turns to a group preserves positions, branch lanes, cam
   assert.equal(h.state.zoom, .42)
 })
 
-test('leaving a partition shifts one or several cards exactly one column and preserves rows even when occupied', async () => {
+test('leaving a partition saves membership without an intermediate move and schedules one final layout', async () => {
   for (const ids of [['middle'], ['top', 'middle', 'bottom']]) {
     const organization = { groups: [{ id: 'g', position: { x: 0, y: 0 } }, { id: 'other', position: { x: 1700, y: 0 } }], cards: {}, sessions: {} }
     const h = graphHarness(organization)
@@ -248,7 +248,7 @@ test('leaving a partition shifts one or several cards exactly one column and pre
       offsets.add(update.position.x - old.position.x)
       assert.equal(update.groupId, null)
       assert.equal(update.position.y, old.position.y)
-      assert.equal(update.position.x - old.position.x, 410)
+      assert.equal(update.position.x, old.position.x)
     }
     assert.equal(offsets.size, 1)
     assert.equal(JSON.stringify(cards), before)
