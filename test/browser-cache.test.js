@@ -71,6 +71,17 @@ test('body accounting includes tool results, errors, metadata and revision', () 
   assert.equal(cache.bytes, 0)
 })
 
+test('reasoning contributes to cache eviction and oversized reasoning cannot bypass the byte cap', () => {
+  const cache = new BodyCache(4096, 10)
+  assert.equal(cache.set('a', 1, 'v', { ...body('答案'), reasoning: 'x'.repeat(1600) }), true)
+  assert.ok(cache.bytes >= 3200)
+  assert.equal(cache.set('a', 2, 'v', { ...body('答案'), reasoning: 'x'.repeat(1000) }), true)
+  assert.equal(cache.size, 1)
+  assert.equal(cache.get('a', 1, 'v'), undefined)
+  assert.equal(cache.set('a', 3, 'v', { ...body('答案'), reasoning: 'x'.repeat(5000) }), false)
+  assert.ok(cache.bytes <= 4096)
+})
+
 test('body revisions invalidate stale tool process content and removed owners are released', () => {
   const cache = new BodyCache()
   cache.set('a', 1, 'pending', body('old'))

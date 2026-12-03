@@ -243,6 +243,7 @@ A leftover `allowBuilds` key in `pnpm-workspace.yaml` is harmless and may also b
 
 - DSH session logs own the actual conversation content.
 - Synapse `workspaces.json` stores only canvas metadata, layout, and branch anchors.
+- Human-review evidence, rules, and Chinese interpretation cache are stored separately in `<dataFile>.reviews.json`. Removing the whole data directory also removes these local records. See the [human-review guide (Chinese)](../human-review.md).
 - Deleting `workspaces.json` loses canvas layout, never DSH sessions.
 - Projected message text is capped at 8000 characters; longer card text ends with “—…（详情查看全文）”, while the full content remains available in conversation details.
 - The plugin starts no second Web server and creates no second agent system.
@@ -251,11 +252,11 @@ See [Architecture and runtime boundaries](../architecture.md) for details.
 
 ## Model Experience
 
-None, as dsh-synapse only reads committed session events and renders them; it adds no system-prompt prose, tool schemas, or request-context content to any model request.
+The map reads committed session events. Optional persistent review rules are off by default; when enabled, they enter DSH's native runtime context and consume context tokens without rewriting the user's input. Chinese reasoning summaries and translations use the original session model only when the user explicitly requests generation, and cache successful results. These features do not train model weights or reveal unrecorded internal reasoning.
 
 ### KV Cache effect
 
-Does not invalidate. The plugin never changes request headers, system prompts, or tool registries, so an already-reusable KV prefix stays reusable; canvas projection consumes session logs only after they are committed.
+Canvas projection consumes committed logs only. Enabled review rules add runtime context, so cache reuse follows DSH's context snapshots and the active model adapter; there is no cache-neutral guarantee for that optional path. Tool registries and provider routing are unchanged.
 
 ## Known limitations
 

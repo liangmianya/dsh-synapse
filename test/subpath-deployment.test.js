@@ -5,7 +5,7 @@ import test from 'node:test'
 import vm from 'node:vm'
 
 const sources = Object.fromEntries(await Promise.all(
-  ['index.js', 'client.js', 'app.js', 'browser-cache.js', 'styles.css', 'deepseek-mark.svg']
+  ['index.js', 'client.js', 'app.js', 'browser-cache.js', 'review-ui.js', 'review.css', 'styles.css', 'deepseek-mark.svg']
     .map(async name => [name, await readFile(new URL(`../${name}`, import.meta.url), 'utf8')]),
 ))
 const between = (source, start, end) => {

@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 const KiB = 1024
 export const BODY_LIMITS = Object.freeze({
   pageMessages: 20, selectors: 40, responseBytes: 512 * KiB,
-  messageBytes: 128 * KiB, textBytes: 64 * KiB, toolFieldBytes: 8 * KiB,
+  messageBytes: 128 * KiB, textBytes: 64 * KiB, reasoningBytes: 32 * KiB, toolFieldBytes: 8 * KiB,
   processBytes: 64 * KiB, processEntries: 12,
 })
 export const LOG_LIMITS = Object.freeze({
@@ -45,7 +45,7 @@ function boundedString(value, bytes, alreadyTruncated = false) {
 }
 
 /** Walk nested tool results without recursion or building a full-size join. */
-function boundedContent(content, bytes, textOnly = false) {
+function boundedContent(content, bytes, textOnly = false, blockType = 'text') {
   const parts = []
   let chars = 0
   let visited = 0
@@ -65,7 +65,7 @@ function boundedContent(content, bytes, textOnly = false) {
     if (frame.index >= frame.array.length) { stack.pop(); continue }
     if (chars >= bytes || ++visited > 2048) { truncated = true; break }
     const block = frame.array[frame.index++]
-    if (block?.type === 'text') append(block.text)
+    if (block?.type === blockType) append(block.text)
     else if (!textOnly && block?.type === 'tool-call') { append(block.name); append(block.arguments) }
     else if (!textOnly && block?.type === 'tool-result' && Array.isArray(block.content)) {
       if (stack.length >= 32) truncated = true
@@ -83,10 +83,15 @@ function boundedError(value, bytes) {
 }
 
 function bodyOf(event) {
-  if (typeof event?.synapseBody === 'string') return { text: event.synapseBody, truncated: event.synapseTruncated === true }
+  if (typeof event?.synapseBody === 'string') return { text: event.synapseBody, truncated: event.synapseTruncated === true,
+    ...(typeof event.synapseReasoning === 'string' ? { reasoning: event.synapseReasoning, reasoningTruncated: event.synapseReasoningTruncated === true } : {}) }
   switch (event?.type) {
     case 'user/message': return boundedContent(event.data?.content, BODY_LIMITS.textBytes, true)
-    case 'assistant/message': return boundedContent(event.data?.message?.content, BODY_LIMITS.textBytes, true)
+    case 'assistant/message': {
+      const content = event.data?.message?.content
+      const reasoning = boundedContent(content, BODY_LIMITS.reasoningBytes, true, 'reasoning')
+      return { ...boundedContent(content, BODY_LIMITS.textBytes, true), reasoning: reasoning.text, reasoningTruncated: reasoning.truncated }
+    }
     case 'todo/write': {
       const todos = event.data?.todos
       if (!Array.isArray(todos)) return { text: '', truncated: false }
@@ -174,17 +179,18 @@ export function bodiesFromEvents(thread, events, seqs) {
 function boundedMessage(message, body, calls = new Map()) {
   const process = []
   let bytes = 2
+  const processBudget = Math.min(BODY_LIMITS.processBytes - 1024, BODY_LIMITS.messageBytes - jsonBytes(body) - 4096)
   const original = Array.isArray(message.process) ? message.process : []
   for (const entry of original.slice(0, BODY_LIMITS.processEntries)) {
     const bounded = processEntry(entry, calls.get(String(entry.callId)))
     const size = jsonBytes(bounded) + 1
-    if (bytes + size > BODY_LIMITS.processBytes - 1024) break
+    if (bytes + size > processBudget) break
     bytes += size
     process.push(bounded)
   }
   const omitted = original.length - process.length
   return {
-    text: body.text, truncated: body.truncated, process,
+    ...body, process,
     ...(omitted > 0 || process.some(entry => entry.truncated) ? { processTruncated: true, omittedProcess: omitted } : {}),
   }
 }
@@ -442,6 +448,10 @@ export class SessionLogReader {
           const body = bodyOf(event)
           kept.synapseBody = body.text
           kept.synapseTruncated = body.truncated
+          if (typeof body.reasoning === 'string') {
+            kept.synapseReasoning = body.reasoning
+            kept.synapseReasoningTruncated = body.reasoningTruncated
+          }
         }
         if (wantedTool) {
           const id = ownString(toolId(event))

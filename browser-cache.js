@@ -109,7 +109,7 @@ const SynapseCache = (() => {
 
   function bodyBytes(payload) {
     let bytes = 256
-    for (const field of ['text', 'reason']) bytes += textBytes(payload[field])
+    for (const field of ['text', 'reason', 'reasoning']) bytes += textBytes(payload[field])
     for (const entry of payload.process ?? []) {
       bytes += 192
       for (const field of ['callId', 'name', 'status', 'arguments', 'result', 'error']) bytes += textBytes(entry[field])

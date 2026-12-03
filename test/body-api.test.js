@@ -74,6 +74,18 @@ test('body API defaults to twenty messages and validates selectors and paginatio
   assert.equal((await f.request('', 'untrusted.example')).status, 403)
 })
 
+test('body API returns saved reasoning from both live sessions and closed logs without mixing answer text', async t => {
+  const f = await fixture(t)
+  f.events[1].data.message.content.unshift({ type: 'reasoning', text: '接口推理样例' })
+  const live = await f.request('seqs=1,3')
+  assert.equal(live.body.messages['1'].text, '回答1')
+  assert.equal(live.body.messages['1'].reasoning, '接口推理样例')
+  assert.equal(live.body.messages['3'].reasoning, '')
+  await f.closedLog(zstdCompressSync(Buffer.from(f.events.map(event => JSON.stringify(event)).join('\n') + '\n')))
+  const closed = await f.request('seqs=1,3')
+  assert.deepEqual(closed.body.messages, live.body.messages)
+})
+
 test('byte-limited API pages can advance less than the count limit without skipping messages', async t => {
   const f = await fixture(t)
   for (const value of f.events) {

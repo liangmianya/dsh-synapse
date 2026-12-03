@@ -6,10 +6,12 @@ import vm from 'node:vm'
 async function loadConversationCards() {
   const source = await readFile(new URL('../app.js', import.meta.url), 'utf8')
   const cacheSource = await readFile(new URL('../browser-cache.js', import.meta.url), 'utf8')
+  const reviewSource = await readFile(new URL('../review-ui.js', import.meta.url), 'utf8')
   const start = source.indexOf('function overlapsCard')
   const end = source.indexOf('function canvasConnectors')
   const context = { globalThis: {}, CARD_WIDTH: 310, CARD_HEIGHT: 276, CARD_GAP_Y: 42, CAMERA_INSET_X: 56, CAMERA_INSET_Y: 56, messagesFor: thread => thread.messages, state: { branchAnchors: new Map(), cardPositions: new Map(), liveReplies: new Map(), collapsedCardIds: new Set() } }
   vm.createContext(context)
+  vm.runInContext(reviewSource, context)
   vm.runInContext(`${cacheSource}\n${source.slice(start, end)};globalThis.conversationCards = conversationCards;globalThis.conversationGraphView = conversationGraphView;globalThis.initialCanvasCamera = initialCanvasCamera`, context)
   return { conversationCards: context.globalThis.conversationCards, conversationGraphView: context.globalThis.conversationGraphView, initialCanvasCamera: context.globalThis.initialCanvasCamera, state: context.state }
 }
@@ -35,6 +37,35 @@ test('projects each user question in one DSH session as a connected canvas card'
   assert.equal(cards[1].position.x, cards[0].position.x + 365)
   assert.equal(cards[0].canContinue, undefined)
   assert.equal(cards[1].canContinue, true)
+})
+
+test('card tool counts deduplicate references while retaining distinct calls to the same tool', async () => {
+  const { conversationCards } = await loadConversationCards()
+  const [card] = conversationCards([{
+    id: 'tools', parentId: null, position: { x: 86, y: 82 },
+    messages: [
+      { kind: 'user', text: '核对预算', sourceSeq: 0 },
+      { kind: 'assistant', text: '计划', sourceSeq: 1, process: [{ callId: 'a', name: 'calculate' }] },
+      { kind: 'assistant', text: '结果', sourceSeq: 4, process: [{ callId: 'a', name: 'calculate' }, { callId: 'b', name: 'calculate' }] },
+    ],
+  }])
+  assert.equal(card.processCount, 2)
+  assert.equal(card.processCounts.unknown, 2)
+})
+
+test('card badges count actual external connections separately from internal interaction and local tools', async () => {
+  const { conversationCards } = await loadConversationCards()
+  const calls = [{ callId: 'ask', name: 'ask_user_question' }, { callId: 'web', name: 'web_search' }, { callId: 'local', name: 'bash' }]
+  const [card] = conversationCards([{ id: 'mixed', parentId: null, position: { x: 0, y: 0 }, messages: [
+    { kind: 'user', text: '检查', sourceSeq: 0 },
+    { kind: 'assistant', text: '计划', sourceSeq: 1, process: calls },
+    { kind: 'assistant', text: '结果', sourceSeq: 8, process: calls },
+  ] }])
+  assert.equal(card.processCount, 3)
+  assert.equal(card.processCounts.external, 1)
+  assert.equal(card.processCounts.local, 1)
+  assert.equal(card.processCounts.internal, 1)
+  assert.equal(card.processCounts.unknown, 0)
 })
 
 test('keeps a failed turn visible when Harness produces no assistant message', async () => {
