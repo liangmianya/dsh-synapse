@@ -590,3 +590,24 @@ test('legacy removed cards are visible again with their positions, groups, tags 
   h.state.collapsedCardIds.add(restored.id)
   assert.ok(!h.conversationGraphView(cards).cards.some(card => card.id === 'a:turn:4'))
 })
+
+test('card corner badges show current partition names or ungrouped in normal and overview modes', () => {
+  const organization = { groups: [{ id: 'g', title: '分区<测试>' }], cards: {}, sessions: {} }
+  const h = graphHarness(organization)
+  Object.assign(h.state, { selectedCardIds: new Set() })
+  Object.assign(h, { hydratedCard: card => card, escapeHtml: value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;') })
+  vm.runInContext(snippet('function conversationCard(', 'function draftActions('), h)
+  const card = { id: 'a:turn:0', dshThreadId: 'a', position: { x: 0, y: 0 }, groupId: 'g', parentId: null, turnIndex: 0, question: '问题', answer: null, error: null }
+  const graph = { childCounts: new Map() }
+  for (const overview of [false, true]) {
+    let html = h.conversationCard(card, graph, overview)
+    assert.match(html, /class="card-group-badge" title="分区：分区&lt;测试&gt;"/)
+    organization.groups[0].title = '新名称'
+    assert.match(h.conversationCard(card, graph, overview), /aria-label="分区：新名称"/)
+    card.groupId = null
+    html = h.conversationCard(card, graph, overview)
+    assert.match(html, /class="card-group-badge ungrouped" title="分区：未分区"/)
+    card.groupId = 'g'
+    organization.groups[0].title = '分区<测试>'
+  }
+})

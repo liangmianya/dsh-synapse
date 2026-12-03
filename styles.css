@@ -741,4 +741,8 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
 [data-theme="dark"] .canvas-tag { background: #243552; color: #a9c7ff; }
 [data-theme="dark"] .organization-dialog { background: #1b1c1f; color: #e2e8f0; border-color: #3a3f47; }
 
-.thread-card:not(.draft-card) .thread-card-head { padding-right: 38px; }
+.card-group-badge { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 7px; border-radius: 5px; background: #eaf1ff; color: #3469c7; font-size: 10px; line-height: 1.4; font-weight: 500; }
+.card-group-badge.ungrouped { background: #f1f5f9; color: #64748b; }
+.card-overview .card-group-badge { font-size: 14px; }
+[data-theme="dark"] .card-group-badge { background: #243552; color: #a9c7ff; }
+[data-theme="dark"] .card-group-badge.ungrouped { background: #30343b; color: #aab3c0; }
