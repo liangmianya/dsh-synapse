@@ -44,7 +44,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
     Element, HTMLElement,
     CARD_WIDTH: 310, CARD_HEIGHT: 276, CARD_GAP_Y: 42, CAMERA_INSET_X: 56, CAMERA_INSET_Y: 56,
     state: {
-      workspace: { id: 'workspace-a', threads }, activeId: 'root', selectedCardId: null,
+      workspace: { id: 'workspace-a', threads }, activeId: 'root', selectedCardId: null, selectedCardIds: new Set(),
       focusedThreadId: null, canvasFocusRevision: 0,
       currentDsh: { id: 'session-root' }, mode: 'canvas', zoom: .4, canvasCamera: { x: -720, y: 125 },
       canvasViewInitialized: true, canvasNeedsCenter: false, draft: null, error: '',
@@ -61,7 +61,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
       requestAnimationFrame: callback => { frames.push(callback); return frames.length },
       clearTimeout() {}, setTimeout() {},
     },
-    app: { addEventListener: (type, listener) => appListeners.set(type, listener) },
+    app: { querySelectorAll: () => [], addEventListener: (type, listener) => appListeners.set(type, listener) },
     messagesFor: value => value.messages,
     escapeHtml: value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char])),
     threadListTitle: value => value.title,
@@ -70,6 +70,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
     bodyRevision: () => 'revision',
     markdownCache: { clear() {} },
     applyCanvasTransform() {}, syncCanvasViewport() {}, clearViewCaches() {}, cancelCanvasZoom() {}, resetCanvasInteraction() {},
+    syncOrganizationToolbar() {}, organizationFilter: () => '', organizationToolbar: () => '', renderCanvasGroups: () => '',
     syncCanvasZoomLabel() {}, canvasTool: 'select', activeCanvasMenu: null,
     canvasViewport: () => null,
     canReplaceView: () => true,
@@ -90,7 +91,9 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
   })
   vm.runInContext([
     cacheSource,
+    snippet('function rememberCardPosition(', 'function resetCardPositions('),
     snippet('function resetCanvasCamera(', 'async function api('),
+    snippet('async function archiveThread(', 'function focusDraftInput('),
     snippet('function visibleThreads(', 'function persistedMessagesFor('),
     snippet('function sessionSignature(', 'function workspaceChoices('),
     snippet('function overlapsCard(', 'function canvasConnectors('),
@@ -98,6 +101,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
     snippet('let canvasGraphRevision =', 'function canvasWorldBounds('),
     snippet('function canvasScopeControls(', 'function isProcessMessage('),
     snippet('function performCanvasAction(', 'function openCanvasMenu('),
+    snippet('function setCanvasSelection(', '// One owner per pointer gesture;'),
     snippet('function setCanvasFocus(', 'let selectionFollowup ='),
     snippet('function pruneWorkspaceCaches(', 'function pauseMapBodies('),
     snippet('function hydrateBodies()', 'function refreshLoadedBodies('),
@@ -113,9 +117,9 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
     render: () => context.render(),
     drainFrames() { while (frames.length) frames.shift()() },
     click: (action, fields = {}) => appListeners.get('click')({ target: new HTMLElement({ action, ...fields }), detail: 1 }),
-    clickCard: card => appListeners.get('click')({ target: new HTMLElement({ thread: card.dshThreadId, cardId: card.id }), detail: 1 }),
+    clickCard: (card, fields = {}) => appListeners.get('click')({ target: new HTMLElement({ thread: card.dshThreadId, cardId: card.id }), detail: 1, ...fields }),
     async navigate(sessionId, fields = {}) {
-      hostListeners.get('message')({ origin: 'http://local', data: { source: 'dsh-synapse', type: 'synapse:current-session', session: { id: sessionId, ...fields } } })
+      hostListeners.get('message')({ origin: 'http://local', data: { source: 'dsh-synapse', type: 'synapse:current-session', session: sessionId === null ? null : { id: sessionId, ...fields } } })
       await Promise.resolve()
     },
   }
@@ -375,4 +379,83 @@ test('body hydration collects the focused region and prefetch with a separate vi
   assert.ok(request.wanted.every(entry => entry.threadId !== 'other'))
   assert.ok(request.wanted.some(entry => entry.priority === 2))
   assert.equal(request.key, 'canvas:root:')
+})
+
+
+test('Shift clicks toggle selection without opening a different session; fit covers the whole selection', async () => {
+  const h = harness()
+  const cards = h.state.canvasCards.slice(0, 2)
+  await h.clickCard(cards[0], { shiftKey: true })
+  await h.clickCard(cards[1], { shiftKey: true })
+  assert.deepEqual([...h.state.selectedCardIds], plain(cards.map(card => card.id)))
+  assert.equal(h.posts.length, 0)
+  assert.equal(h.state.inspectorCardId, null)
+  h.context.fitCanvasCards(true)
+  for (const card of cards) {
+    const x = h.state.canvasCamera.x + card.position.x * h.state.zoom
+    const y = h.state.canvasCamera.y + card.position.y * h.state.zoom
+    assert.ok(x >= 48 - 1e-9 && x + 310 * h.state.zoom <= 952 + 1e-9)
+    assert.ok(y >= 48 - 1e-9 && y + 276 * h.state.zoom <= 652 + 1e-9)
+  }
+  await h.clickCard(cards[0], { shiftKey: true })
+  assert.deepEqual([...h.state.selectedCardIds], [cards[1].id])
+})
+
+test('adding a fork keeps every displayed card and the camera fixed', () => {
+  const h = harness()
+  const before = new Map(h.state.canvasCards.map(card => [card.id, plain(card.position)]))
+  const camera = plain(h.state.canvasCamera)
+  h.state.workspace.threads.unshift(thread('new-child', 'root'))
+  h.context.invalidateCanvasGraph()
+  h.render()
+  for (const card of h.state.canvasCards) if (before.has(card.id)) assert.deepEqual(plain(card.position), before.get(card.id))
+  assert.deepEqual(plain(h.state.canvasCamera), camera)
+})
+
+
+test('archiving the current session preserves other branches and the viewport before or after acknowledgement, including null navigation', async () => {
+  for (const timing of ['before', 'after', 'via-null']) {
+    const h = harness()
+    h.state.currentDsh = { id: 'session-child' }
+    h.state.activeId = 'child'
+    const camera = plain(h.state.canvasCamera), zoom = h.state.zoom
+    const before = new Map(h.state.canvasCards.map(card => [card.id, plain(card.position)]))
+    let confirmation
+    h.context.window.confirm = text => { confirmation = text; return true }
+    h.context.refreshSummaries = async () => {}
+    h.context.dshRpc = async (type, input) => {
+      assert.equal(type, 'synapse:archive-session')
+      assert.equal(input.sessionId, 'session-child')
+      if (timing === 'before') await h.navigate('session-root')
+      if (timing === 'via-null') await h.navigate(null)
+    }
+    await h.context.archiveThread(h.state.workspace.threads.find(thread => thread.id === 'child'))
+    if (timing !== 'before') await h.navigate('session-root')
+    h.drainFrames()
+    assert.match(confirmation, /归档整个会话/)
+    assert.match(confirmation, /所有轮次/)
+    assert.equal(h.state.archivedSessionIds.has('session-child'), true)
+    assert.ok(!ids(h).includes('child'))
+    assert.ok(ids(h).includes('grandchild'))
+    for (const card of h.state.canvasCards) assert.deepEqual(plain(card.position), before.get(card.id))
+    assert.deepEqual(plain(h.state.canvasCamera), camera, timing)
+    assert.equal(h.state.zoom, zoom)
+    assert.equal(h.state.archiveNavigation, null)
+  }
+})
+
+test('failed or non-current archives do not suppress later explicit navigation', async () => {
+  for (const fail of [true, false]) {
+    const h = harness()
+    const target = fail ? 'root' : 'child'
+    h.context.window.confirm = () => true
+    h.context.refreshSummaries = async () => {}
+    h.context.dshRpc = async () => { if (fail) throw new Error('offline') }
+    await h.context.archiveThread(h.state.workspace.threads.find(thread => thread.id === target))
+    assert.equal(h.state.archiveNavigation ?? null, null)
+    const camera = plain(h.state.canvasCamera)
+    await h.navigate('session-other')
+    h.drainFrames()
+    assert.notDeepEqual(plain(h.state.canvasCamera), camera)
+  }
 })

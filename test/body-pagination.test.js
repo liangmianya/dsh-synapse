@@ -180,7 +180,7 @@ test('retained graph cards keep previews when bodies are hydrated and then evict
   h.state.cardPositions = new Map()
   vm.runInContext([
     snippet('function messagesFor(', 'function latestMessage('),
-    snippet('function conversationCards(', 'function conversationGraphView('),
+    snippet('function organizeConversationCards(', 'function conversationGraphView('),
   ].join('\n'), h.context)
   const projected = h.thread.messages[1]
   h.cache.set('a', projected.sourceSeq, h.context.bodyRevision(projected), { text: '全文'.repeat(2000), process: [], truncated: false })

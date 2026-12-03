@@ -59,7 +59,7 @@ By default, Synapse stores canvas metadata at:
 $DSH_HOME/synapse/workspaces.json
 ```
 
-The file contains organizational state such as workspace mapping, card layout, and fork anchors. It does not replace session logs.
+The file contains organizational state such as workspace mapping, card layout, and fork anchors. Optional `organizations` entries are keyed by the displayed workspace ID (including `dsh:<workspaceId>`), independently of the cwd-based projection workspaces. Each entry stores named groups, per-turn membership/tags/positions, and session defaults; no message bodies are copied into it. Existing v5 files load without these optional fields. Metadata writes patch a validated detached copy, and an organization revision in workspace summaries makes other open maps refresh. Forks snapshot the source turn’s group at the durable inherited-event boundary; canvas-created forks also record the selected source card explicitly. It does not replace session logs.
 
 Consequences:
 
@@ -104,7 +104,7 @@ Legacy v3 migrations did not always have durable call IDs. Those records pair ea
 
 ## Browser-local state
 
-Some interaction state, such as dragged card positions and branch anchors, may be cached in browser local storage to keep the canvas responsive. Durable workspace metadata is still written through the Synapse service.
+Dragged card positions remain cached in browser local storage for compatibility and responsiveness; new layout operations also persist per-turn positions in the workspace organization, which takes precedence over the browser cache. Branch anchors and other visual preferences may remain browser-local. Durable workspace metadata is still written through the Synapse service.
 
 Private-browsing restrictions or local-storage failures must not prevent DSH conversations from operating; they only reduce persistence of visual preferences.
 

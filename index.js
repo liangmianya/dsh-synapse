@@ -70,7 +70,76 @@ export class WorkspaceStore {
   async get(workspaceId) {
     await this.ready
     const workspace = this.workspace(workspaceId)
-    return structuredClone(workspace)
+    return { ...structuredClone(workspace), organization: await this.getOrganization(workspaceId) }
+  }
+
+  async getOrganization(workspaceId) {
+    await this.ready
+    organizationKey(workspaceId)
+    return structuredClone(this.state.organizations?.[workspaceId] ?? { groups: [], cards: {}, sessions: {} })
+  }
+
+  async updateOrganization(workspaceId, input) {
+    organizationKey(workspaceId)
+    return this.mutate(() => {
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw new InputError('整理信息必须是对象')
+      // Validate a detached copy so a rejected batch cannot partly change the map.
+      const next = structuredClone(this.state.organizations?.[workspaceId] ?? { groups: [], cards: {}, sessions: {} })
+      if (input.group !== undefined) {
+        const title = requiredText(input.group?.title, 80, '分区名称')
+        const id = input.group.id ?? randomUUID()
+        if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new InputError('分区编号无效')
+        const group = next.groups.find(group => group.id === id)
+        if (group) {
+          group.title = title
+          if (input.group.position !== undefined) group.position = canvasPosition(input.group.position)
+        } else {
+          if (input.group.id !== undefined && input.group.position === undefined) throw new InputError('分区不存在')
+          if (next.groups.length >= 500) throw new InputError('最多创建 500 个分区')
+          next.groups.push({ id, title, position: canvasPosition(input.group.position ?? { x: 86, y: 82 }) })
+        }
+      }
+      if (input.resetPositions !== undefined) {
+        if (input.resetPositions !== true) throw new InputError('resetPositions 必须为 true')
+        for (const item of [...Object.values(next.cards), ...Object.values(next.sessions)]) delete item.position
+      }
+      if (input.removeGroup !== undefined) {
+        if (!next.groups.some(group => group.id === input.removeGroup)) throw new InputError('分区不存在')
+        next.groups = next.groups.filter(group => group.id !== input.removeGroup)
+        for (const item of [...Object.values(next.cards), ...Object.values(next.sessions)]) {
+          if (item.groupId === input.removeGroup) item.groupId = null
+        }
+      }
+      const metadata = value => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new InputError('卡片信息必须是对象')
+        const result = {}
+        if (Object.hasOwn(value, 'groupId')) {
+          if (value.groupId !== null && !next.groups.some(group => group.id === value.groupId)) throw new InputError('分区不存在')
+          result.groupId = value.groupId
+        }
+        if (Object.hasOwn(value, 'tags')) {
+          if (!Array.isArray(value.tags) || value.tags.length > 12) throw new InputError('每张卡片最多 12 个标签')
+          result.tags = [...new Set(value.tags.map(tag => requiredText(tag, 24, '标签')))]
+        }
+        if (Object.hasOwn(value, 'position')) result.position = canvasPosition(value.position)
+        return result
+      }
+      if (input.cards !== undefined) {
+        if (!Array.isArray(input.cards) || input.cards.length > 1000) throw new InputError('一次最多更新 1000 张卡片')
+        for (const card of input.cards) {
+          if (typeof card?.id !== 'string' || !/^[a-zA-Z0-9_-]{1,160}:turn:(?:\d+|empty)$/.test(card.id)) throw new InputError('卡片编号无效')
+          next.cards[card.id] = { ...next.cards[card.id], ...metadata(card) }
+        }
+      }
+      if (input.session !== undefined) {
+        const id = input.session?.id
+        if (typeof id !== 'string' || ['__proto__', 'constructor', 'prototype'].includes(id) || !/^[a-zA-Z0-9_-]{1,160}$/.test(id)) throw new InputError('会话编号无效')
+        next.sessions[id] = { ...next.sessions[id], ...metadata(input.session) }
+      }
+      this.state.organizations = { ...this.state.organizations, [workspaceId]: next }
+      this.state.organizationRevision = (this.state.organizationRevision ?? 0) + 1
+      return structuredClone(next)
+    })
   }
 
   /** DSH groups by session membership, independently of Synapse's cwd groups. */
@@ -617,6 +686,7 @@ export class WorkspaceStore {
         thread.sourceSeedLength = seedLength
         changed = true
       }
+      if (this.inheritOrganization(thread, workspace.threads.find(item => item.id === thread.parentId))) changed = true
       if (changed) {
         thread.updatedAt = new Date().toISOString()
         workspace.updatedAt = thread.updatedAt
@@ -647,13 +717,32 @@ export class WorkspaceStore {
       projectionVersion: PROJECTION_VERSION,
     }
     workspace.threads.push(thread)
+    this.inheritOrganization(thread, parent)
     // A child may arrive before its parent during startup replay. Repair that
     // relation when the missing parent later reaches the projection.
     for (const child of workspace.threads) {
-      if (child.sourceParentSessionId === session.id && child.parentId === null) child.parentId = thread.id
+      if (child.sourceParentSessionId === session.id && child.parentId === null) { child.parentId = thread.id; this.inheritOrganization(child, thread) }
     }
     workspace.updatedAt = now
     return { thread, changed: true }
+  }
+
+  inheritOrganization(thread, parent) {
+    if (!parent || !thread.dshSessionId || !Number.isSafeInteger(thread.sourceSeedLength)) return false
+    let changed = false
+    const questions = (parent.messages ?? []).filter(message => message.kind === 'user' && Number.isSafeInteger(message.sourceSeq) && message.sourceSeq < thread.sourceSeedLength)
+    for (const organization of Object.values(this.state.organizations ?? {})) {
+      if (Object.hasOwn(organization.sessions, thread.dshSessionId)) continue
+      let groupId = organization.sessions[parent.dshSessionId]?.groupId
+      for (const question of questions) {
+        const card = organization.cards[`${parent.id}:turn:${question.sourceSeq}`]
+        if (card && Object.hasOwn(card, 'groupId')) groupId = card.groupId
+      }
+      if (groupId === undefined) continue
+      organization.sessions[thread.dshSessionId] = { groupId, tags: [] }
+      changed = true
+    }
+    return changed
   }
 
   projectEventInto(workspace, thread, event, seqs = null) {
@@ -772,7 +861,7 @@ export class WorkspaceStore {
   }
 
   summary(workspace) {
-    return { id: workspace.id, kind: workspace.kind ?? 'manual', cwd: workspace.cwd ?? null, title: workspace.title, createdAt: workspace.createdAt, updatedAt: workspace.updatedAt, threadCount: workspace.threads.length }
+    return { ...(this.state.organizationRevision === undefined ? {} : { organizationRevision: this.state.organizationRevision }), id: workspace.id, kind: workspace.kind ?? 'manual', cwd: workspace.cwd ?? null, title: workspace.title, createdAt: workspace.createdAt, updatedAt: workspace.updatedAt, threadCount: workspace.threads.length }
   }
 }
 
@@ -930,6 +1019,16 @@ function foldLegacyToolCards(workspaces) {
     }
   }
   return changed
+}
+
+function organizationKey(value) {
+  if (typeof value !== 'string' || ['__proto__', 'constructor', 'prototype'].includes(value) || !/^(?:dsh:)?[a-zA-Z0-9_-]{1,160}$/.test(value)) throw new InputError('工作区编号无效')
+}
+
+function canvasPosition(value) {
+  if (typeof value?.x !== 'number' || typeof value?.y !== 'number' || !Number.isFinite(value.x) || !Number.isFinite(value.y)
+    || Math.abs(value.x) > 10000000 || Math.abs(value.y) > 10000000) throw new InputError('画布坐标无效')
+  return { x: Math.round(value.x), y: Math.round(value.y) }
 }
 
 function positionOf(value) {
@@ -1240,6 +1339,12 @@ export function apply(ctx, config) {
       const hostname = (typeof req.headers.host === 'string' ? req.headers.host : '').replace(/:\d+$/, '').toLowerCase()
       if (!trustedHosts.has(hostname)) return sendJson(res, 403, { error: '不被信任的 Host' })
       const path = new URL(req.url ?? '/', 'http://dsh.local').pathname
+      const organization = /^\/synapse\/api\/organization\/([^/]+)$/.exec(path)
+      if (organization) {
+        const id = decodeURIComponent(organization[1])
+        if (req.method === 'GET') return sendJson(res, 200, { organization: await store.getOrganization(id) })
+        if (req.method === 'PATCH') return sendJson(res, 200, { organization: await store.updateOrganization(id, await readJson(req, MAX_BULK_BODY_BYTES)) })
+      }
       if (path === '/synapse/api/info' && req.method === 'GET') return sendJson(res, 200, PLUGIN_INFO)
       if (path === '/synapse/api/reset' && req.method === 'POST') return sendJson(res, 200, await store.clearLegacy(ctx.sessions.list()))
       if (path === '/synapse/api/workspaces') {

@@ -135,6 +135,8 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
 .canvas-view:has(> .card-inspector) > .canvas-bottom-controls { right: calc(var(--card-inspector-width) + 16px); }
 /* Use native cursors; the canvas void matches the DSH main stage. */
 .canvas-viewport { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; flex: 1; overflow: hidden; background: #f5f7fa; cursor: auto; }
+.canvas-selection-box { position: absolute; pointer-events: none; z-index: 5; border: 1px solid #3478f6; background: rgba(52,120,246,.12); }
+.canvas-viewport.is-selecting { user-select: none; cursor: crosshair; }
 .canvas-viewport:focus { outline: none; }
 .canvas-viewport.pan-tool, .canvas-viewport.pan-tool :is(.thread-card, .thread-answer, .thread-title, .node-handle) { cursor: grab; }
 .canvas-viewport:is(.is-panning, .is-card-dragging) { user-select: none; }
@@ -164,7 +166,7 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
    others. The hovered/focused card is lifted above its siblings so the whole
    button stays hit-testable. */
 .thread-card:hover, .thread-card:focus-within { z-index: 3; border-color: #9ca3af; box-shadow: 0 8px 20px rgba(33,48,67,.13); }
-.thread-card.selected { box-shadow: 0 0 0 2px rgba(17,24,39,.16), 0 8px 20px rgba(33,48,67,.13); }
+.thread-card.selected { outline: 2px solid #3478f6; outline-offset: 1px; box-shadow: 0 8px 20px rgba(33,48,67,.13); }
 .node-handle { position: absolute; top: -8px; left: 50%; display: grid; width: 28px; height: 15px; min-height: 15px; place-items: center; transform: translateX(-50%); border: 1px solid #d8e0e8; border-radius: 4px; background: #fff; cursor: grab; padding: 0; }
 .node-handle::after { content: '...'; display: block; margin: -5px 0 0 2px; color: #94a3b8; font-size: 11px; letter-spacing: 1.5px; line-height: 1; }
 .thread-card-head { gap: 8px; min-width: 0; padding: 15px 12px 8px; }
@@ -272,7 +274,7 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
 .card-inspector-actions .primary:hover { border-color: #2563eb; background: #2563eb; }
 .draft-card { z-index: 2; height: auto; min-height: 228px; border-style: dashed; border-color: #9ca3af; box-shadow: 0 7px 19px rgba(17,24,39,.1); }
 .draft-card strong { color: #1f2937; font-size: 13px; }
-.draft-branch-form { display: grid; justify-items: center; gap: 10px; padding: 10px 12px 12px; }
+.draft-branch-form { display: grid; justify-items: stretch; gap: 10px; padding: 10px 12px 12px; }
 .draft-quick-phrases { display: flex; width: 100%; flex-wrap: wrap; gap: 6px; }
 .draft-quick-phrase, .draft-quick-phrase-add-button { min-height: 26px; border-color: #d8e0e8; border-radius: 999px; background: #f8fafc; padding: 0 9px; color: #526174; font-size: 11px; font-weight: 600; }
 .draft-quick-phrase:hover, .draft-quick-phrase-add-button:hover { border-color: #9bbcf7; background: #eef4ff; color: #2563eb; }
@@ -426,7 +428,7 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
 [data-theme="dark"] .connectors .draft-connector { stroke: #5b8def; }
 [data-theme="dark"] .thread-card { border-color: #2a2d33; background: #1b1c1f; box-shadow: 0 3px 11px rgba(0,0,0,.35); }
 [data-theme="dark"] .thread-card:hover { border-color: #4a4f57; box-shadow: 0 8px 20px rgba(0,0,0,.45); }
-[data-theme="dark"] .thread-card.selected { box-shadow: 0 0 0 2px rgba(91,141,239,.4), 0 8px 20px rgba(0,0,0,.45); }
+[data-theme="dark"] .thread-card.selected { outline-color: #5b8def; box-shadow: 0 8px 20px rgba(0,0,0,.45); }
 [data-theme="dark"] .thread-card.card-overview { box-shadow: none; }
 [data-theme="dark"] .region-status { border-color: #2a2d33; background: #1b1c1f; color: #a7adb5; }
 [data-theme="dark"] .region-status i { border-color: #34425a; border-top-color: #5b8def; }
@@ -707,3 +709,40 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
 }
 .canvas-controls .canvas-more-button { height: 36px; min-width: 36px; border: 1px solid var(--select-border); border-radius: 9px; background: var(--select-surface); }
 .canvas-controls .canvas-more-button:hover, .canvas-controls .canvas-more-button[aria-expanded="true"] { background: var(--select-hover); }
+
+/* Classification frames sit behind cards; only their controls capture input. */
+.canvas-groups-layer { position: absolute; inset: 0; pointer-events: none; }
+.canvas-group { position: absolute; border: 1px solid hsl(var(--group-hue) 80% 74%); border-radius: 18px; background: hsl(var(--group-hue) 90% 60% / .07); }
+.canvas-group header { display: flex; align-items: center; gap: 8px; height: 44px; padding: 4px 12px; pointer-events: auto; }
+.canvas-group header button { border: 0; background: transparent; color: #475569; padding: 4px 8px; }
+.canvas-group .canvas-group-title { flex: 1; min-width: 0; text-align: left; font-weight: 600; cursor: grab; touch-action: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-group-title span { font-weight: 400; font-size: 12px; }
+.cards-layer { pointer-events: none; }
+.cards-layer > .thread-card { pointer-events: auto; }
+.canvas-tag { display: inline-block; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 10px; padding: 1px 6px; background: #e8f0ff; color: #2463cf; font-size: 11px; }
+.thread-meta:has(.canvas-tag) { flex-wrap: wrap; max-height: 58px; overflow: hidden; }
+.canvas-organization-toolbar { position: absolute; z-index: 6; top: 16px; left: 16px; max-width: calc(100% - 32px); flex-wrap: wrap; gap: 4px; }
+.canvas-organization-toolbar > span { padding: 0 8px; font-size: 12px; color: #64748b; }
+.canvas-view:has(.canvas-organization-toolbar) .canvas-top-controls { top: 68px; }
+.organization-dialog { width: min(420px, calc(100vw - 32px)); border: 1px solid #d8e0e8; border-radius: 14px; padding: 24px; color: #1f2937; background: #fff; box-shadow: 0 20px 60px #0003; }
+.organization-dialog::backdrop { background: #0004; }
+.organization-dialog h2 { margin: 0 0 20px; font-size: 18px; }
+.organization-dialog label, .draft-organization label { display: grid; gap: 6px; margin-bottom: 12px; font-size: 13px; }
+.organization-dialog input, .draft-organization input { width: 100%; min-width: 0; border: 1px solid #d8e0e8; border-radius: 6px; padding: 8px; background: transparent; color: inherit; }
+.organization-dialog p { font-size: 13px; color: #64748b; }
+.organization-dialog .organization-dialog-error { color: #dc2626; }
+.organization-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.draft-organization { display: grid; width: 100%; gap: 8px; padding: 0; }
+.draft-organization label { display: flex; align-items: center; gap: 10px; margin: 0; color: #64748b; font-size: 12px; }
+.draft-organization :is(input, .synapse-select) { flex: 1; min-width: 0; }
+.first-session-card:has(.draft-organization) { height: 410px; }
+[data-theme="dark"] .canvas-group { border-color: hsl(var(--group-hue) 55% 47%); background: hsl(var(--group-hue) 70% 55% / .1); }
+[data-theme="dark"] .canvas-group header button { color: #cbd5e1; }
+[data-theme="dark"] .canvas-tag { background: #243552; color: #a9c7ff; }
+[data-theme="dark"] .organization-dialog { background: #1b1c1f; color: #e2e8f0; border-color: #3a3f47; }
+
+.card-group-badge { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 7px; border-radius: 5px; background: #eaf1ff; color: #3469c7; font-size: 10px; line-height: 1.4; font-weight: 500; }
+.card-group-badge.ungrouped { background: #f1f5f9; color: #64748b; }
+.card-overview .card-group-badge { font-size: 14px; }
+[data-theme="dark"] .card-group-badge { background: #243552; color: #a9c7ff; }
+[data-theme="dark"] .card-group-badge.ungrouped { background: #30343b; color: #aab3c0; }

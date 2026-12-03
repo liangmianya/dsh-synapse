@@ -17,6 +17,7 @@ function harness() {
   let renders = 0
   let cameraResets = 0
   const requests = []
+  const organizationRequests = []
   const summaries = [{ id: 'synapse-uuid-a', updatedAt: '1' }, { id: 'synapse-uuid-b', updatedAt: '1' }]
   const groups = [
     { id: 'dsh-uuid-a', title: '我的项目组', path: 'C:\\project', sessionIds: ['s-a', 's-b', 'missing'] },
@@ -51,6 +52,10 @@ function harness() {
     async fetch(input, options) {
       const url = new URL(input, context.document.baseURI)
       const path = url.pathname + url.search
+      if (path.startsWith('/synapse/api/organization/')) {
+        organizationRequests.push(path)
+        return { ok: true, status: 200, json: async () => ({ organization: { groups: [], cards: {}, sessions: {} } }) }
+      }
       requests.push({ path, options })
       const body = await responder(path, options)
       return { ok: true, status: 200, json: async () => plain(body) }
@@ -72,7 +77,7 @@ function harness() {
     snippet('async function pollProjection()', 'void pollProjection()'),
   ].join('\n'), context)
   return {
-    context, requests, summaries, groups,
+    context, requests, organizationRequests, summaries, groups,
     setResponder(fn) { responder = fn },
     setThreads(value) { threads = value },
     setNow(value) { now = value },
@@ -85,6 +90,7 @@ test('loads and refreshes a DSH group by session IDs with no workspace fan-out',
   const h = harness()
   await h.context.refreshProjection()
   const state = h.context.state
+  assert.deepEqual(h.organizationRequests, ['/synapse/api/organization/dsh%3Adsh-uuid-a'])
   assert.equal(state.workspace.id, 'dsh:dsh-uuid-a')
   assert.equal(state.workspace.title, '我的项目组')
   assert.equal(state.workspace.cwd, 'C:\\project')

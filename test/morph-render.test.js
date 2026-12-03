@@ -128,3 +128,19 @@ test('preserves selected answer text while a clicked sidebar row continues updat
   assert.equal(row.getAttribute('class'), 'active')
   assert.equal(row.firstChild.nodeValue, '新标题')
 })
+
+test('switching a focused follow-up form to a fork replaces the form so its group field is not frozen away', () => {
+  const h = harness()
+  const input = new DomTextArea('textarea')
+  const form = element('form', { 'data-draft': '', 'data-morph-key': 'draft:continue:thread:card' }, input)
+  const root = element('article', { 'data-card-id': 'draft' }, form)
+  h.frozenForm = form
+  vm.runInContext('morphFrozenRoot = frozenForm', h)
+  const next = element('article', { 'data-card-id': 'draft' },
+    element('form', { 'data-draft': '', 'data-morph-key': 'draft:branch:thread:card' },
+      element('label', {}, text('分区')), new DomTextArea('textarea')))
+  h.morphChildren(root, next)
+  assert.notEqual(root.firstChild, form)
+  assert.equal(root.firstChild.firstChild.tagName, 'LABEL')
+  assert.equal(root.firstChild.childNodes.length, 2)
+})

@@ -276,7 +276,7 @@ test('modifier wheel zooms over card bodies and stale pending pans cannot change
 
 function cardHarness() {
   const context = vm.createContext({
-    state: { activeId: 'thread-a', selectedCardId: null, collapsedCardIds: new Set() },
+    state: { activeId: 'thread-a', selectedCardId: null, selectedCardIds: new Set(), collapsedCardIds: new Set() },
     MAP_FACE_TEXT: 4000, escapeHtml,
     hydratedCard: card => card,
     renderMarkdown: text => `<p>${escapeHtml(text)}</p>`,

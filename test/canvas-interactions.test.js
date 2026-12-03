@@ -72,18 +72,30 @@ function harness() {
   document.activeElement = viewport
   document.querySelector = selector => selector === '.canvas-viewport' ? viewport : null
   app.querySelectorAll = () => []
+  app.querySelector = () => null
+  document.createElement = () => ({ style: {}, setAttribute() {}, remove() {} })
+  viewport.append = () => {}
   window.requestAnimationFrame = callback => { const id = ++nextFrame; frames.set(id, callback); return id }
   window.cancelAnimationFrame = id => frames.delete(id)
-  const dataCard = { id: 'a', position: { x: 100, y: 200 } }
+  const dataCard = { id: 'a', positionKey: 'alias', position: { x: 100, y: 200 } }
   const context = vm.createContext({
     document, window, app, Element, HTMLElement, HTMLTextAreaElement, HTMLFormElement, HTMLDialogElement,
     state: { zoom: .5, mode: 'canvas', mapVisible: true, canvasCamera: { x: -20, y: 30 },
-      canvasCardsById: new Map([['a', dataCard]]), inspectorCardId: null },
+      canvasCardsById: new Map([['a', dataCard]]), selectedCardIds: new Set(), cardPositions: new Map(), inspectorCardId: null },
     preferences: { sendShortcut: 'modifier-enter' },
     canvasGraphCache: { index: { set() {} } }, regionView: null,
     activeSelectMenu: null, activeCanvasMenu: null, canvasZoomAnimation: null, pendingWheelPan: null,
+    selectorValue: value => value,
+    cardIntersects: (card, bounds) => card.position.x + 310 >= bounds.left && card.position.x <= bounds.right
+      && card.position.y + 276 >= bounds.top && card.position.y <= bounds.bottom,
+    persistCardPositions() {
+      for (const card of context.state.canvasCardsById.values()) if (context.state.cardPositions.has(card.id))
+        saves.push({ id: card.id, position: plain(context.state.cardPositions.get(card.id)), aliases: card.positionKey ? [card.positionKey] : [] })
+    },
+    syncOrganizationToolbar() {}, syncCanvasGroups() {}, canvasGroupBounds: () => [],
+    saveOrganization: async () => {}, setError: error => { throw error },
+    CARD_WIDTH: 310, CARD_HEIGHT: 276,
     refreshCardConnectors() {}, applyCanvasTransform() {}, syncCanvasViewport() {}, deferCanvasRefresh() {},
-    rememberCardPosition: (id, position, aliases) => saves.push({ id, position: plain(position), aliases: [...aliases] }),
     cancelCanvasZoom() {}, closeSelectMenu() {}, closeCanvasMenu() {}, closeCardInspector() {},
     zoomCanvasAtCenter: delta => actions.push(['zoom', delta]),
     fitCanvasCards: selected => actions.push(['fit', selected]),
@@ -91,6 +103,7 @@ function harness() {
     openShortcutHelp: () => actions.push(['help']),
   })
   vm.runInContext([
+    snippet('function rememberCardPosition(', 'function resetCardPositions('),
     snippet('const DRAG_THRESHOLD =', 'function zoomCanvas('),
     snippet("app.addEventListener('pointerdown', event => {\n  const viewport = canvasViewport", "app.addEventListener('wheel', event =>"),
     snippet('function isEditableTarget(', "app.addEventListener('dblclick', event =>"),
@@ -252,5 +265,95 @@ test('a draft already being sent cannot submit a second new session or fork', as
     vm.runInContext(snippet('async function submitDraft()', 'function threadsById()'), context)
     await context.submitDraft()
     assert.equal(context.state.draft.sending, true)
+  }
+})
+
+
+test('marquee selects intersecting graph cards at zoom, including unmounted cards; Shift adds and Escape restores', () => {
+  const h = harness()
+  h.state.canvasCardsById.set('b', { id: 'b', position: { x: 800, y: 200 } })
+  h.state.selectedCardIds.add('b')
+  h.down({ target: h.viewport, clientX: 20, clientY: 100, shiftKey: true })
+  h.move({ clientX: 200, clientY: 300 })
+  h.step()
+  assert.deepEqual([...h.state.selectedCardIds].sort(), ['a', 'b'])
+  h.key('Escape')
+  assert.deepEqual([...h.state.selectedCardIds], ['b'])
+  h.down({ target: h.viewport, clientX: 20, clientY: 100 })
+  h.up({ clientX: 200, clientY: 300 })
+  assert.deepEqual([...h.state.selectedCardIds], ['a'])
+  assert.deepEqual(plain(h.state.canvasCamera), { x: -20, y: 30 })
+  h.key('Escape')
+  assert.equal(h.state.selectedCardIds.size, 0)
+})
+
+test('group drag moves unmounted selected cards together, preserves spacing and cancels without saving', () => {
+  const h = harness()
+  const second = { id: 'b', position: { x: 800, y: 200 } }
+  h.state.canvasCardsById.set('b', second)
+  h.state.selectedCardIds = new Set(['a', 'b'])
+  h.down()
+  h.move({ clientX: 60, clientY: 40 })
+  h.step()
+  assert.deepEqual(plain(second.position), { x: 900, y: 260 })
+  h.key('Escape')
+  assert.deepEqual(plain(second.position), { x: 800, y: 200 })
+  assert.equal(h.saves.length, 0)
+  h.down()
+  h.up({ clientX: 60, clientY: 40 })
+  assert.deepEqual(h.saves.map(item => item.position), [{ x: 200, y: 260 }, { x: 900, y: 260 }])
+})
+
+test('dragging a group header moves hidden members too and Escape restores the group anchor', () => {
+  const h = harness()
+  const group = { id: 'g', title: '主题', position: { x: 86, y: 82 } }
+  h.state.workspace = { organization: { groups: [group] } }
+  h.dataCard.groupId = 'g'
+  const hidden = { id: 'hidden', groupId: 'g', position: { x: 800, y: 200 } }
+  h.context.canvasGraphCache.allById = new Map([['a', h.dataCard], ['hidden', hidden]])
+  h.card.dataset = { groupDrag: 'g' }
+  h.card.matches.set('.canvas-viewport', h.viewport)
+  h.card.matches.set('[data-group-drag]', h.card)
+  const writes = []
+  h.context.saveOrganization = async input => { writes.push(plain(input)) }
+  h.down({ target: h.card })
+  h.up({ target: h.card, clientX: 60, clientY: 40 })
+  assert.deepEqual(plain(hidden.position), { x: 900, y: 260 })
+  assert.deepEqual(plain(group.position), { x: 186, y: 142 })
+  assert.equal(writes[0].cards.length, 2)
+  assert.equal(writes[0].group.id, 'g')
+  h.down({ target: h.card })
+  h.move({ target: h.card, clientX: 100, clientY: 80 })
+  h.step()
+  h.key('Escape')
+  assert.deepEqual(plain(hidden.position), { x: 900, y: 260 })
+  assert.deepEqual(plain(group.position), { x: 186, y: 142 })
+  assert.equal(writes.length, 1)
+})
+
+test('branch and follow-up drafts can be dragged at zoom without saving fake card IDs; Escape restores the draft', () => {
+  for (const kind of ['branch', 'continue']) {
+    const h = harness()
+    const writes = []
+    h.context.saveOrganization = async input => { writes.push(input) }
+    h.state.draft = { kind, text: '未发送', position: { x: 100, y: 200 } }
+    h.card.dataset.cardId = 'draft'
+    h.down()
+    h.up({ clientX: 60, clientY: 40 })
+    assert.deepEqual(plain(h.state.draft.position), { x: 200, y: 260 })
+    assert.equal(h.card.style.left, '200px')
+    assert.equal(h.saves.length, 0)
+    assert.equal(writes.length, 0)
+    assert.equal(h.state.selectedCardIds.size, 0)
+    h.down()
+    h.move({ clientX: 100, clientY: 90 })
+    h.step()
+    h.key('Escape')
+    assert.deepEqual(plain(h.state.draft.position), { x: 200, y: 260 })
+    assert.equal(h.state.draft.text, '未发送')
+    h.state.draft.sending = true
+    h.down()
+    h.up({ clientX: 100, clientY: 90 })
+    assert.deepEqual(plain(h.state.draft.position), { x: 200, y: 260 })
   }
 })
