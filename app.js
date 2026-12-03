@@ -2492,11 +2492,35 @@ function organizationFilter() {
 }
 
 async function assignCanvasGroup(ids, groupId) {
-  await saveOrganization({ cards: ids.map(id => {
+  const updates = ids.map(id => {
     const card = canvasGraphCache.allById.get(id)
     if (!card) throw new Error('卡片已不在当前工作区，请重新选择')
     return { id, groupId, position: { ...card.position } }
-  }) })
+  })
+  if (groupId === null) {
+    const all = [...canvasGraphCache.allById.values()]
+    const moving = updates.filter(card => canvasGraphCache.allById.get(card.id).groupId != null)
+    const movingIds = new Set(moving.map(card => card.id))
+    const sourceGroups = new Set(moving.map(card => canvasGraphCache.allById.get(card.id).groupId))
+    const frames = canvasGroupBounds(all)
+    const sourceFrames = frames.filter(frame => sourceGroups.has(frame.id))
+    if (moving.length && sourceFrames.length) {
+      const step = CARD_WIDTH + 100
+      const left = Math.min(...moving.map(card => card.position.x))
+      const right = Math.max(...sourceFrames.map(frame => frame.right))
+      let offset = Math.max(1, Math.ceil((right + 100 - left) / step)) * step
+      const occupied = new SynapseCache.RegionIndex()
+      for (const card of all) if (!movingIds.has(card.id)) occupied.set(card)
+      const blocked = card => {
+        const x = card.position.x + offset, y = card.position.y
+        return occupied.query({ left: x, right: x + CARD_WIDTH, top: y, bottom: y + CARD_HEIGHT }).length
+          || frames.some(frame => x < frame.right && x + CARD_WIDTH > frame.left && y < frame.bottom && y + CARD_HEIGHT > frame.top)
+      }
+      while (moving.some(blocked)) offset += step
+      for (const card of moving) card.position.x += offset
+    }
+  }
+  await saveOrganization({ cards: updates })
 }
 
 function openOrganizationDialog(kind, groupId) {
@@ -2515,7 +2539,7 @@ function openOrganizationDialog(kind, groupId) {
   const nameField = ['create', 'rename'].includes(kind) ? `<label>分区名称<input name="title" maxlength="80" required value="${escapeHtml(group?.title ?? '')}" autofocus></label>` : ''
   const groupField = kind === 'assign' ? `<label>目标分区${styledSelect({ id: 'organization-group', label: '目标分区', value: groups[0]?.id, options: groups.map(item => ({ value: item.id, label: item.title })), attributes: 'name="group"' })}</label>` : ''
   const tagsField = kind === 'tags' ? `<label>标签<input name="tags" maxlength="320" placeholder="多个标签用逗号分隔" required autofocus></label><label>操作${styledSelect({ id: 'organization-tags-mode', label: '标签操作', value: 'add', options: [{ value: 'add', label: '添加标签' }, { value: 'remove', label: '移除标签' }], attributes: 'name="mode"' })}</label>` : ''
-  dialog.innerHTML = `<form><h2 id="organization-dialog-title">${titles[kind]}</h2>${nameField}${groupField}${tagsField}<p>${kind === 'delete' ? `删除“${escapeHtml(group.title)}”的分区框，卡片和对话都会保留。` : kind === 'remove' ? `将 ${ids.length} 张卡片移出分区，保留位置和标签。` : '分区和标签仅用于整理，不改变对话上下文。'}</p><p class="organization-dialog-error" role="alert"></p><footer><button type="button" data-cancel>取消</button><button class="primary" type="submit">${kind === 'delete' ? '删除分区' : '保存'}</button></footer></form>`
+  dialog.innerHTML = `<form><h2 id="organization-dialog-title">${titles[kind]}</h2>${nameField}${groupField}${tagsField}<p>${kind === 'delete' ? `删除“${escapeHtml(group.title)}”的分区框，卡片和对话都会保留。` : kind === 'remove' ? `将 ${ids.length} 张卡片移到原分区右侧框外，保留上下排列、标签和连线。` : '分区和标签仅用于整理，不改变对话上下文。'}</p><p class="organization-dialog-error" role="alert"></p><footer><button type="button" data-cancel>取消</button><button class="primary" type="submit">${kind === 'delete' ? '删除分区' : '保存'}</button></footer></form>`
   document.body.append(dialog)
   syncSelectControls(dialog)
   dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close())

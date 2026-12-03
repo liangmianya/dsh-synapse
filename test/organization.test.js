@@ -219,6 +219,43 @@ test('assigning selected turns to a group preserves positions, branch lanes, cam
   assert.equal(h.state.zoom, .42)
 })
 
+test('leaving a partition moves one or several cards outside the original frame on the same rows and avoids cards and other frames', async () => {
+  for (const ids of [['middle'], ['top', 'middle', 'bottom']]) {
+    const organization = { groups: [{ id: 'g', position: { x: 0, y: 0 } }, { id: 'other', position: { x: 1700, y: 0 } }], cards: {}, sessions: {} }
+    const h = graphHarness(organization)
+    const cards = [
+      { id: 'parent', groupId: 'g', position: { x: 86, y: 82 } },
+      ...['top', 'middle', 'bottom'].map((id, row) => ({ id, parentId: 'parent', groupId: 'g', tags: ['重点'], position: { x: 496, y: 82 + row * 380 } })),
+      { id: 'obstacle', groupId: null, position: { x: 1316, y: 462 } },
+      { id: 'other-top', groupId: 'other', position: { x: 1700, y: 82 } },
+      { id: 'other-bottom', groupId: 'other', position: { x: 1700, y: 842 } },
+    ]
+    const before = JSON.stringify(cards)
+    let writes
+    Object.assign(h, { canvasGraphCache: { allById: new Map(cards.map(card => [card.id, card])) }, saveOrganization: async input => { writes = plain(input.cards) } })
+    vm.runInContext(snippet('function canvasGroupBounds(', 'function syncCanvasGroups(') + snippet('async function assignCanvasGroup(', 'function openOrganizationDialog('), h)
+    const frames = h.canvasGroupBounds(cards)
+    await h.assignCanvasGroup(ids, null)
+    assert.deepEqual(writes.map(card => card.id), ids)
+    const offsets = new Set()
+    for (const update of writes) {
+      const old = cards.find(card => card.id === update.id)
+      offsets.add(update.position.x - old.position.x)
+      assert.equal(update.groupId, null)
+      assert.equal(update.position.y, old.position.y)
+      assert.equal((update.position.x - old.position.x) % 410, 0)
+      assert.ok(update.position.x >= frames[0].right + 100)
+      for (const frame of frames) assert.ok(update.position.x >= frame.right || update.position.x + 310 <= frame.left || update.position.y >= frame.bottom || update.position.y + 276 <= frame.top)
+      for (const fixed of cards.filter(card => !ids.includes(card.id))) assert.ok(!h.overlapsCard(update.position, fixed.position))
+    }
+    assert.equal(offsets.size, 1)
+    assert.equal(JSON.stringify(cards), before)
+    h.saveOrganization = async () => { throw new Error('disk full') }
+    await assert.rejects(h.assignCanvasGroup(ids, null), /disk full/)
+    assert.equal(JSON.stringify(cards), before)
+  }
+})
+
 test('a continuation follows its moved parent, avoids saved obstacles, and keeps its position when its source seq arrives', () => {
   const organization = { groups: [{ id: 'g', title: '主题', position: { x: 86, y: 82 } }], cards: {
     'a:turn:0': { groupId: 'g', position: { x: 1800, y: -200 } },
