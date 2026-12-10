@@ -980,3 +980,15 @@ test('keeps owned running references stable and releases live subscriptions whil
   assert.equal(bridge.activeSubscriptions(), 4)
   bridge.dispose()
 })
+
+test('loads the map frame only on its first open and reuses it', async () => {
+  const bridge = await loadBridge()
+  const frame = bridge.shell().querySelector('iframe')
+  assert.equal(frame.getAttribute('src'), null)
+  assert.equal(frame.src, undefined)
+  bridge.shell().querySelector('[data-view="map"]').dispatch('click', {})
+  assert.equal(frame.src, 'synapse/')
+  bridge.shell().querySelector('[data-view="dialog"]').dispatch('click', {})
+  bridge.shell().querySelector('[data-view="map"]').dispatch('click', {})
+  assert.equal(frame.src, 'synapse/')
+})
