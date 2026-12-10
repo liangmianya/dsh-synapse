@@ -18,7 +18,7 @@ const page = vm.runInNewContext(`(${between(sources['index.js'], 'function page(
 const redirect = /path: '\/synapse', handler: ([^\n]+?) \}\), 'synapse: redirect'/.exec(sources['index.js'])
 assert(redirect, 'Missing map redirect handler')
 const redirectHandler = vm.runInNewContext(`(${redirect[1]})`)
-const iframePath = /<iframe[^>]*\bsrc="([^"]+)"/.exec(sources['client.js'])?.[1]
+const iframePath = /frame\.src = '([^']+)'/.exec(sources['client.js'])?.[1]
 // The relative URL is independent of whether the caller awaits the response.
 const syncPath = /\bfetch\('([^']+)'/.exec(sources['client.js'])?.[1]
 const logoPath = /url\(['"]?([^'")]*deepseek-mark\.svg)['"]?\)/.exec(sources['styles.css'])?.[1]
