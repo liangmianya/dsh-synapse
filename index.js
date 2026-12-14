@@ -1132,6 +1132,17 @@ async function readJson(req, maximum = MAX_BODY_BYTES) {
   try { return JSON.parse(body.toString('utf8')) } catch { throw new InputError('请求不是有效 JSON') }
 }
 
+/** True when a browser Origin is absent or names exactly the requested authority. */
+function sameOrigin(origin, host) {
+  if (origin === undefined) return true
+  try {
+    const url = new URL(origin)
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.host === new URL(`${url.protocol}//${host}`).host
+  } catch {
+    return false
+  }
+}
+
 function sendJson(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
   res.end(JSON.stringify(body))
@@ -1233,12 +1244,15 @@ export function apply(ctx, config) {
   // The DSH /api browser-trust fence does not cover /synapse routes, so this
   // handler checks the Host header itself: localhost is allowed by default and
   // additional authorities opt in through config.trustedHosts (mirrors the
-  // fence's DNS-rebinding defense).
+  // fence's DNS-rebinding defense). Like that fence, browser requests must also
+  // be same-origin: a trusted Host alone still admits a cross-site page's
+  // simple POST, which needs no preflight. Native callers send no Origin.
   const trustedHosts = new Set(['localhost', '127.0.0.1', ...[...(config?.trustedHosts ?? [])].map(host => String(host).trim().toLowerCase()).filter(Boolean)])
   const api = async (req, res) => {
     try {
       const hostname = (typeof req.headers.host === 'string' ? req.headers.host : '').replace(/:\d+$/, '').toLowerCase()
       if (!trustedHosts.has(hostname)) return sendJson(res, 403, { error: '不被信任的 Host' })
+      if (req.headers['sec-fetch-site'] === 'cross-site' || !sameOrigin(req.headers.origin, req.headers.host)) return sendJson(res, 403, { error: '不被信任的来源' })
       const path = new URL(req.url ?? '/', 'http://dsh.local').pathname
       if (path === '/synapse/api/info' && req.method === 'GET') return sendJson(res, 200, PLUGIN_INFO)
       if (path === '/synapse/api/reset' && req.method === 'POST') return sendJson(res, 200, await store.clearLegacy(ctx.sessions.list()))
