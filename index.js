@@ -1,5 +1,6 @@
 import { copyFile, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { constants as fsConstants } from 'node:fs'
 import { dirname, join } from 'node:path'
 import packageMetadata from './package.json' with { type: 'json' }
@@ -47,9 +48,10 @@ const SAVE_RETRY_MS = 2_000
 
 /** JSON persistence for the Synapse workspace graph. */
 export class WorkspaceStore {
-  constructor(dataFile) {
+  constructor(dataFile, { sessionsDir } = {}) {
     if (typeof dataFile !== 'string' || dataFile.length === 0) throw new Error('synapse: config.dataFile must be a non-empty path')
     this.dataFile = dataFile
+    this.sessionLog = new SessionLogReader(sessionsDir ?? join(dirname(dirname(dataFile)), 'sessions'))
     this.state = undefined
     this.serial = Promise.resolve()
     this.ready = this.load()
@@ -282,6 +284,7 @@ export class WorkspaceStore {
           if (event.seq >= replayFrom && isProjectionEvent(event)) changed = this.projectEventInto(workspace, thread, event, seqs) || changed
         }
       }
+      if (changed) await this.compactThread(thread)
       return { changed, value: changed && returnThread ? structuredClone(thread) : null }
     }, { deferred: true, trackChanges: true })
   }
@@ -306,6 +309,7 @@ export class WorkspaceStore {
         // No commit if the log is absent, corrupt, partial or beyond the limits.
         const complete = await reader.scan(thread.dshSessionId, repair.visit)
         const changed = complete === true && await repair.commit()
+        if (changed) await this.compactThread(thread)
         return { changed, value: null }
       }, { deferred: true, trackChanges: true }) }
       catch (error) { onError(error) }
@@ -388,7 +392,7 @@ export class WorkspaceStore {
   async projectEvents(session, events, workspaceTitle = 'DSH 任务', { returnThread = true } = {}) {
     const relevant = events.filter(isProjectionEvent)
     if (relevant.length === 0) return null
-    return this.mutate(() => {
+    return this.mutate(async () => {
       if (this.state.hiddenSessionIds.includes(session.id)) return { changed: false, value: null }
       let workspace = this.state.workspaces.find(item => item.kind === 'dsh' && item.cwd === sessionCwd(session))
       const existing = workspace?.threads.find(thread => thread.dshSessionId === session.id)
@@ -399,8 +403,52 @@ export class WorkspaceStore {
       const { thread } = result
       let changed = result.changed
       for (const event of relevant) changed = this.projectEventInto(workspace, thread, event) || changed
+      if (changed) await this.compactThread(thread)
       return { changed, value: changed && returnThread ? structuredClone(thread) : null }
     }, { deferred: true, trackChanges: true })
+  }
+
+  async compactThread(thread) {
+    if (typeof thread.dshSessionId !== 'string' || thread.dshSessionId.trim() === '') return
+    const messages = new Map((thread.messages ?? [])
+      .filter(message => Number.isSafeInteger(message.sourceSeq) && message.sourceSeq >= 0)
+      .map(message => [message.sourceSeq, message]))
+    if (messages.size === 0) return
+    const matched = new Set()
+    const entries = [...messages.values()].flatMap(message => message.process ?? []).concat(thread.pendingProcess ?? []).filter(entry => entry !== null && typeof entry === 'object')
+    const verified = new Map(entries.map(entry => [entry, new Set()]))
+    const byCallId = new Map()
+    for (const entry of entries) {
+      if (!byCallId.has(entry.callId)) byCallId.set(entry.callId, [])
+      byCallId.get(entry.callId).push(entry)
+    }
+    let complete
+    try {
+      complete = await this.sessionLog.scan(thread.dshSessionId, event => {
+        const message = messages.get(event.seq)
+        if (message && message.kind === eventKind(event) && message.text === eventBody(event).trim()) matched.add(message)
+        if (event.type !== 'tool/call' && event.type !== 'tool/result') return
+        const callId = toolCallId(event)
+        for (const entry of byCallId.get(callId) ?? []) {
+          const fields = event.type === 'tool/call'
+            ? { arguments: event.data?.arguments }
+            : { result: contentText(event.data?.message?.content), error: event.data?.error ?? null }
+          for (const [key, value] of Object.entries(fields)) {
+            if (isDeepStrictEqual(entry[key], value)) verified.get(entry).add(key)
+          }
+        }
+      })
+    } catch { return } // Missing, corrupt or oversized logs must never cost local content.
+    if (complete !== true) return
+    thread.messages = thread.messages.map(message => matched.has(message) ? toStoredMessage(message) : message)
+    for (const [entry, fields] of verified) {
+      if (['arguments', 'result', 'error'].every(key => entry[key] === undefined || entry[key] === null || fields.has(key))) {
+        Object.assign(entry, toStoredProcess(entry))
+        delete entry.arguments
+        delete entry.result
+        delete entry.error
+      }
+    }
   }
 
   async load() {
@@ -408,13 +456,15 @@ export class WorkspaceStore {
     try {
       const parsed = JSON.parse(await readFile(this.dataFile, 'utf8'))
       const { state, migrated } = normalizeState(parsed)
-      this.state = state
-      if (migrated) {
-        // Dropping stored bodies is the one migration that cannot be undone by
-        // re-projection alone, so keep the pre-v5 file next to the new one.
-        if (Number(parsed?.version) < 5) await copyFile(this.dataFile, `${this.dataFile}.v4-backup`).catch(() => {})
-        await this.save()
+      if (migrated && Number(parsed?.version) < 5) {
+        try { await copyFile(this.dataFile, `${this.dataFile}.v4-backup`, fsConstants.COPYFILE_EXCL) }
+        catch (error) { throw new Error(`synapse: v4 backup failed: ${error.message}`) }
+        for (const workspace of state.workspaces) {
+          for (const thread of workspace.threads) await this.compactThread(thread)
+        }
       }
+      this.state = state
+      if (migrated) await this.save()
     } catch (error) {
       if (error?.code !== 'ENOENT') {
         // Never "repair" this file. An unreadable workspaces.json is the only
@@ -678,9 +728,9 @@ export class WorkspaceStore {
     const at = new Date(event.time).toISOString()
     const message = {
       id: randomUUID(),
-      text: projection.text,
+      text: eventBody(event).trim(),
       length: projection.length,
-      truncated: projection.truncated,
+      truncated: false,
       kind: projection.kind,
       sourceSeq: event.seq,
       at,
@@ -722,25 +772,29 @@ export class WorkspaceStore {
     }
     const process = target === undefined ? (thread.pendingProcess ??= []) : (target.process ??= [])
     const entry = process.find(item => item.callId === callId)
-    // Process records keep only identity and status: tool arguments and results
-    // are the bulk of the old file (issue #42) and are reloaded on demand.
+    // Keep payloads until compactThread verifies they can be read from disk.
     if (event.type === 'tool/call') {
       if (entry === undefined) {
-        process.push({ callId, turn: data.turn, step: data.step, name: data.name, status: 'pending' })
+        process.push({ callId, turn: data.turn, step: data.step, name: data.name, arguments: data.arguments, status: 'pending' })
       } else {
-        if (entry.name === data.name) return false
+        if (entry.name === data.name && entry.arguments === data.arguments) return false
         entry.name = data.name
+        entry.arguments = data.arguments
       }
     } else {
       const failed = errorText(data.error) !== null
       if (entry === undefined) {
-        process.push({ callId, turn: data.turn, step: data.step, name: '工具调用', status: failed ? 'failed' : 'done' })
+        process.push({ callId, turn: data.turn, step: data.step, name: '工具调用', result: contentText(data.message?.content), error: data.error ?? null, status: failed ? 'failed' : 'done' })
       } else {
         const status = failed ? 'failed' : 'done'
         const name = typeof entry.name === 'string' && entry.name !== '' ? entry.name : '工具调用'
-        if (entry.status === status && entry.name === name) return false
+        const result = contentText(data.message?.content)
+        const error = data.error ?? null
+        if (entry.status === status && entry.name === name && entry.result === result && isDeepStrictEqual(entry.error, error)) return false
         entry.status = status
         entry.name = name
+        entry.result = result
+        entry.error = error
       }
     }
     thread.updatedAt = new Date(event.time).toISOString()
@@ -840,26 +894,19 @@ function normalizeState(value) {
     state.version = 4
     migrated = true
   }
-  // v5 drops message bodies and tool payloads from the workspace file: they are
-  // re-read from the DSH session log on demand. Existing bodies become previews.
+  // Upgrade the envelope; bodies are compacted only after reading their source log.
   if (state.version < 5) {
-    for (const workspace of state.workspaces) {
-      for (const thread of workspace.threads ?? []) {
-        if (Array.isArray(thread.messages)) thread.messages = thread.messages.map(toStoredMessage)
-        if (Array.isArray(thread.pendingProcess)) thread.pendingProcess = thread.pendingProcess.map(toStoredProcess)
-      }
-    }
     state.version = 5
     migrated = true
   }
   return { state, migrated }
 }
 
-/** v4 message → v5 message: keep identity and a preview, drop the body. */
+/** Compact a message only after its body has been verified against the log. */
 function toStoredMessage(message) {
   const normalized = typeof message?.text === 'string' ? message.text.trim() : ''
   const text = normalized === '' ? '' : excerptOf(normalized)
-  const process = Array.isArray(message?.process) ? message.process.map(toStoredProcess) : message?.process
+  const process = message?.process
   return {
     ...message,
     text,
@@ -925,6 +972,9 @@ function foldLegacyToolCards(workspaces) {
           })()
           entry.result = message.text
         }
+      }
+      for (const message of folded) {
+        for (const entry of message.process ?? []) entry.status ??= toStoredProcess(entry).status
       }
       thread.messages = folded
     }
@@ -1059,7 +1109,7 @@ function contentText(content) {
 function sameProcess(a, b) {
   return a.length === b.length && a.every((entry, index) => {
     const other = b[index]
-    return other && ['callId', 'name', 'status', 'turn', 'step'].every(key => entry[key] === other[key])
+    return other && ['callId', 'name', 'status', 'turn', 'step', 'arguments', 'result', 'error'].every(key => isDeepStrictEqual(entry[key], other[key]))
   })
 }
 
@@ -1148,13 +1198,14 @@ function page() {
 
 /** Mount Synapse routes on the existing DSH Web Server. */
 export function apply(ctx, config) {
-  const store = new WorkspaceStore(config?.dataFile)
   // A profile can point the plugin at a different home; by default the session
   // logs sit beside the workspace file ($DSH_HOME/sessions).
   const sessionsDirectory = typeof config?.sessionsDir === 'string' && config.sessionsDir !== ''
     ? config.sessionsDir
     : join(dirname(dirname(config?.dataFile ?? '')), 'sessions')
-  const sessionLog = new SessionLogReader(sessionsDirectory)
+  const store = new WorkspaceStore(config?.dataFile, { sessionsDir: sessionsDirectory })
+  const sessionLog = store.sessionLog
+  void store.ready.catch(error => ctx.logger.error(error))
   const autoProjection = config?.autoProjection !== false
   const projectionWorkspaceTitle = typeof config?.projectionWorkspaceTitle === 'string' && config.projectionWorkspaceTitle.trim() !== ''
     ? config.projectionWorkspaceTitle.trim().slice(0, MAX_TITLE_LENGTH)
@@ -1226,6 +1277,12 @@ export function apply(ctx, config) {
       else if (!warning) {
         unavailable = true
         for (const message of selected) payloads[String(message.sourceSeq)] = previewBody(message, 'unavailable')
+      }
+    }
+    for (const message of selected) {
+      const payload = payloads[String(message.sourceSeq)]
+      if ((!payload || payload.previewOnly === true) && message.truncated !== true && (message.text?.length > 0 || message.process?.length > 0)) {
+        payloads[String(message.sourceSeq)] = { ...previewBody(message, payload?.reason ?? 'local'), previewOnly: false, local: true }
       }
     }
     return { ...bodyPage(selected, payloads, cursor, candidates.length), ...(unavailable ? { unavailable: true } : {}), ...(warning ? { warning } : {}) }

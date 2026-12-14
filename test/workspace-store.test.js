@@ -79,9 +79,9 @@ test('projects committed DSH events once, folds tool process into the assistant 
   assert.equal(parentThread.messages[1].kind, 'assistant')
   assert.equal(parentThread.messages[1].process.length, 1)
   assert.equal(parentThread.messages[1].process[0].name, 'bash')
-  // v5 keeps only the status; the tool payload is reloaded on demand.
+  // With no durable log, keep both status and tool payload.
   assert.equal(parentThread.messages[1].process[0].status, 'done')
-  assert.equal(parentThread.messages[1].process[0].arguments, undefined)
+  assert.equal(parentThread.messages[1].process[0].arguments, '{"cmd":"pnpm test"}')
   assert.equal(childThread.parentId, parentThread.id)
 })
 
@@ -105,7 +105,7 @@ test('projects a batch of session events in a single write', async () => {
   assert.equal(thread.messages[0].text, '批量问题')
   assert.equal(thread.messages[1].process.length, 1)
   assert.equal(thread.messages[1].process[0].status, 'done')
-  assert.equal(thread.messages[1].process[0].result, undefined)
+  assert.equal(thread.messages[1].process[0].result, 'ok')
   assert.match(await readFile(join(directory, 'state.json'), 'utf8'), /"version": ?5/)
 })
 
@@ -162,10 +162,10 @@ test('migrates v3 tool cards into the assistant process records', async () => {
   assert.equal(thread.messages.length, 2)
   assert.equal(thread.messages[1].process.length, 2)
   assert.equal(thread.messages[1].process[0].name, 'read')
-  // v5 migration drops the folded payload but keeps the pairing outcome.
+  // Legacy tool cards have no reconstructible source, so preserve the folded payload.
   assert.equal(thread.messages[1].process[0].status, 'done')
-  assert.equal(thread.messages[1].process[0].arguments, undefined)
-  assert.equal(thread.messages[1].process[0].result, undefined)
+  assert.equal(thread.messages[1].process[0].arguments, '{"file_path":"a.js"}')
+  assert.equal(thread.messages[1].process[0].result, 'file content')
   assert.equal(thread.messages[1].process[1].name, 'bash')
   assert.equal(thread.messages[1].process[1].status, 'pending')
   assert.match(await readFile(dataFile, 'utf8'), /"version": ?5/)
@@ -376,7 +376,7 @@ test('coalesces deferred projection saves into one write', async () => {
   assert.equal(parsed.workspaces[0].threads[0].messages.length, 2)
 })
 
-test('stores only a preview of a long message and keeps its length', async () => {
+test('preserves a long runtime message when no durable source log exists', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-synapse-excerpt-'))
   const store = new WorkspaceStore(join(directory, 'state.json'))
   const session = hostSession({ id: 's1', header: { cwd: 'C:\\work\\x' }, inheritedEventCount: 0 })
@@ -388,12 +388,10 @@ test('stores only a preview of a long message and keeps its length', async () =>
   const [workspace] = await store.list()
   const graph = await store.get(workspace.id)
   const assistant = graph.threads[0].messages.find(message => message.kind === 'assistant')
-  // The body stays in the DSH session log; only a preview is persisted (#42).
+  // This fixture did not write a source log; the workspace is the only durable copy.
   assert.equal(assistant.length, 9_000)
-  assert.equal(assistant.truncated, true)
-  assert.ok(assistant.text.length <= 281)
-  assert.ok(assistant.text.endsWith('…'))
-  assert.ok(Buffer.byteLength(JSON.stringify(assistant), 'utf8') < 600)
+  assert.equal(assistant.truncated, false)
+  assert.equal(assistant.text, 'y'.repeat(9_000))
 })
 
 test('reloads message bodies from the session log on demand', async () => {
@@ -413,9 +411,8 @@ test('reloads message bodies from the session log on demand', async () => {
   const graph = await store.get(workspace.id)
   const thread = graph.threads[0]
 
-  // The stored copy is a preview; the loader returns the whole body plus the
-  // tool payload that the workspace file no longer keeps.
-  assert.ok(thread.messages[1].truncated)
+  // An in-memory session alone is not a durable log; retain the complete copy.
+  assert.equal(thread.messages[1].truncated, false)
   const everything = bodiesFromEvents(thread, session.events, null)
   assert.equal(everything['2'].text.startsWith('长回答'), true)
   assert.equal(everything['2'].text.length, 4_000 + '长回答 '.length)
