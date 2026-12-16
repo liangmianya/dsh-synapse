@@ -1822,7 +1822,10 @@ function openSettings() {
       SynapseI18n.setLocale(input.value)
       document.documentElement.lang = SynapseI18n.getLocale()
       const nextDefaults = DEFAULT_QUICK_PHRASES.map(phrase => SynapseI18n.t(phrase))
-      if (state.quickPhrases.length === previousDefaults.length && state.quickPhrases.every((phrase, index) => phrase === previousDefaults[index])) state.quickPhrases = nextDefaults
+      if (state.quickPhrases.length === previousDefaults.length && state.quickPhrases.every((phrase, index) => phrase === previousDefaults[index])) {
+        state.quickPhrases = nextDefaults
+        persistQuickPhrases()
+      }
       render()
       refreshLocale()
     } else if (input instanceof HTMLSelectElement && input.dataset.preference) {
