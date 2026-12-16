@@ -421,8 +421,8 @@ test('interpolate substitutes multiple params and preserves missing placeholders
 })
 
 test('t interpolates translated templates after locale lookup', () => {
-  const source = '最多 {count} 个快捷追问词'
-  assert.equal(t(source, { count: 8 }, 'zh-CN'), '最多 8 个快捷追问词')
-  assert.equal(t(source, { count: 8 }, 'en'), 'Up to 8 quick follow-ups')
-  assert.equal(t(source, {}, 'en'), 'Up to {count} quick follow-ups')
+  const source = '最多保留 {count} 个快捷词'
+  assert.equal(t(source, { count: 8 }, 'zh-CN'), '最多保留 8 个快捷词')
+  assert.equal(t(source, { count: 8 }, 'en'), 'You can keep up to 8 quick phrases.')
+  assert.equal(t(source, {}, 'en'), 'You can keep up to {count} quick phrases.')
 })

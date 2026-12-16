@@ -10,8 +10,11 @@ globalThis.SynapseI18n = (() => {
   // Translation memory. Keys are the zh-CN source strings passed to t().
   // Add or refine English copy in EN_CATALOG; leave a value empty to fall back
   // to Chinese. Placeholder names in {braces} must match across languages.
+  // A few semantic keys disambiguate identical Chinese copy that needs
+  // different English wording (a noun tag versus an action, for example).
   const ZH_CN_CATALOG = Object.freeze({
-    // Source strings resolve to themselves. Map semantic keys here if needed.
+    'action.follow_up': '追问',
+    'sidebar.sessions': '会话',
   })
   const EN_CATALOG = Object.freeze({
     'Synapse for DSH': 'Synapse for DSH',
@@ -22,9 +25,10 @@ globalThis.SynapseI18n = (() => {
     '关闭支持提示': 'Dismiss support prompt',
     '仅保存在本机': 'Saved on this device only',
     '恢复默认设置': 'Restore defaults',
-    '快捷追问词': 'Quick follow-ups',
+    '快捷追问词': 'Quick follow-up phrases',
     '操作与快捷键': 'Controls and shortcuts',
-    '最多 {count} 个快捷追问词': 'Up to {count} quick follow-ups',
+    'action.follow_up': 'Follow up',
+    'sidebar.sessions': 'Sessions',
     '展开说明': 'Explain more',
     '举例': 'Give an example',
     '通俗易懂': 'In simple terms',
@@ -270,6 +274,24 @@ globalThis.SynapseI18n = (() => {
     '接口不存在': 'Endpoint not found.',
     'Synapse 数据暂时不可用': 'Synapse data is temporarily unavailable.',
     'DSH 任务': 'DSH tasks',
+    '正在加载此区域 · {count} 张卡片': 'Loading this area · Cards: {count}',
+    '正在加载此区域 · {count} 条正文': 'Loading this area · Messages: {count}',
+    '缩放 {percent}，打开缩放与适配菜单': 'Zoom {percent}, open zoom and fit menu',
+    '自动刷新失败：{message}': 'Auto-refresh failed: {message}',
+    '适配当前范围 / 适配选中卡片': 'Fit current scope / Fit selected card',
+    '{label}：{value}': '{label}: {value}',
+    '最多保留 {count} 个快捷词': 'You can keep up to {count} quick phrases.',
+    '最多 {count} 个，每个 {length} 字。编辑后即时保存。': 'Up to {count} phrases, {length} characters each. Edits are saved immediately.',
+    '如果 Synapse 对你有帮助，<br>欢迎在 GitHub 点一颗 Star。': 'If Synapse has been helpful,<br>consider giving it a star on GitHub.',
+    '会话日志超出读取上限（{kind}），请在 DSH 中查看全文': 'Session log exceeds the read limit ({kind}); view the full text in DSH.',
+    '压缩文件': 'compressed file',
+    '解压窗口': 'decompression window',
+    '单帧解压': 'single-frame decompression',
+    '解压容量': 'decompression capacity',
+    '总解压': 'total decompressed size',
+    '并发读取': 'concurrent reads',
+    '单行内容': 'single line',
+    '所选正文容量': 'selected body size',
   })
   const CATALOGS = Object.freeze({ 'zh-CN': ZH_CN_CATALOG, en: EN_CATALOG })
 
