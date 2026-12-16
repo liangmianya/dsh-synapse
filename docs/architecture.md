@@ -108,6 +108,14 @@ Some interaction state, such as dragged card positions and branch anchors, may b
 
 Private-browsing restrictions or local-storage failures must not prevent DSH conversations from operating; they only reduce persistence of visual preferences.
 
+## Localization
+
+Synapse's own interface copy is bilingual: Simplified Chinese (`zh-CN`, the source and default locale) and English (`en`). `i18n.js` is the shared runtime, exposed as a frozen `globalThis.SynapseI18n` classic script for the Synapse page and re-exported by `i18n.mjs` for Node-side use. Most catalog entries are keyed by the Chinese source string; a few semantic keys in `ZH_CN_CATALOG` disambiguate identical Chinese copy that needs different English wording. `EN_CATALOG` holds the English copy, and missing or empty entries fall back to the Chinese source string. `{placeholder}` names are interpolated after lookup and must match across languages.
+
+The browser resolves its locale from the local-storage override (`dsh-synapse:locale:v1`) and, when unset, from `navigator.languages`, falling back to `zh-CN` when no supported language is present. Choosing **Follow browser** removes the override. When storage is unavailable, an in-memory override keeps switching usable for the current document. The DSH host page does not load the iframe runtime, so `client.js` keeps a small self-contained copy of the host strings and precedence rules for the injected Dialogue / Session Map switch and bridge diagnostics; a `storage` listener updates those labels live when the Synapse page changes the saved locale. The Synapse page also sends its selected locale on API requests with `x-synapse-locale`.
+
+The Synapse server resolves locale per request: a valid `x-synapse-locale` header wins, otherwise weighted `Accept-Language` negotiation applies, and unsupported or missing input falls back to `zh-CN`. It localizes user-facing API errors and the closed-log read-limit warning; HTTP statuses, JSON shapes, logs, and internal unreadable-store diagnostics are unchanged. Localization covers Synapse's own copy only: conversation content read from DSH logs is never translated, and the built-in projected workspace title is localized at render time without changing stored data.
+
 ## Host validation
 
 The `/synapse` endpoint always accepts `localhost` and `127.0.0.1`. Additional LAN or proxy authorities must be listed in `trustedHosts` as a host or `host:port` value.
