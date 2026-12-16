@@ -57,7 +57,11 @@ const FIXTURE_KEYS = new Set(Object.keys(FIXTURE_CATALOG))
 
 const BOMB = zstdCompressSync(Buffer.alloc(LOG_LIMITS.frameBytes + 1, 65))
 
-/** Import index.js from a temp copy whose i18n.js has the test catalog. */
+/**
+ * Import index.js from a temp copy whose i18n.js has exactly the test catalog.
+ * Any shipped EN_CATALOG table is replaced, so these assertions do not depend
+ * on whether translator copy has been merged into the shared runtime yet.
+ */
 async function englishModules(t) {
   const directory = await mkdtemp(join(tmpdir(), 'synapse-i18n-catalog-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
@@ -68,8 +72,12 @@ async function englishModules(t) {
   const original = await readFile(i18nFile, 'utf8')
   const marker = 'const EN_CATALOG = Object.freeze({'
   assert.ok(original.includes(marker), 'i18n.js must expose the EN_CATALOG table for the test fixture')
+  const closing = '\n  })'
+  const end = original.indexOf(closing, original.indexOf(marker) + marker.length)
+  assert.ok(end > 0, 'i18n.js must close the EN_CATALOG table for the test fixture')
   const entries = Object.entries(FIXTURE_CATALOG).map(([key, value]) => `    ${JSON.stringify(key)}: ${JSON.stringify(value)},`).join('\n')
-  await writeFile(i18nFile, original.replace(marker, `${marker}\n${entries}`), 'utf8')
+  const fixtureCatalog = `${marker}\n${entries}${closing}`
+  await writeFile(i18nFile, original.slice(0, original.indexOf(marker)) + fixtureCatalog + original.slice(end + closing.length), 'utf8')
   return import(pathToFileURL(join(directory, 'index.js')).href)
 }
 
@@ -307,11 +315,21 @@ test('explicit x-synapse-locale header selects the locale and overrides Accept-L
   assert.equal(getLocale(), 'zh-CN')
 })
 
-test('explicit English before the catalog merge falls back to zh-CN source text through the shared runtime', async t => {
+test('explicit locale responses match the shared runtime and untranslated keys fall back to their source', async t => {
+  // Catalog-independent fallback proof: a key absent from every catalog resolves
+  // to its source string, with interpolation still applied to params.
+  const untranslated = 'Synapse untranslated fixture source'
+  assert.equal(translate(untranslated, null, 'en'), untranslated)
+  assert.equal(translate(untranslated, {}, 'zh-CN'), untranslated)
+  assert.equal(translate('Synapse untranslated {value}', { value: 3 }, 'en'), 'Synapse untranslated 3')
+
   const f = await fixture(t)
   const response = await f.request('GET', '/synapse/api/missing', { locale: 'en-US' })
   assert.equal(response.body.error, translate('接口不存在', null, 'en'))
-  assert.equal(response.body.error, translate('接口不存在', null, 'zh-CN'))
-  // If the translator has already merged this key, the response is the real English copy.
-  if (translate('接口不存在', null, 'en') !== '接口不存在') assert.equal(response.body.error, 'Endpoint not found.')
+  const chinese = await f.request('GET', '/synapse/api/missing', { locale: 'zh-CN' })
+  assert.equal(chinese.body.error, translate('接口不存在', null, 'zh-CN'))
+  // The zh-CN response is always the source; the English one follows the
+  // runtime whether the key is translated or still falls back to Chinese.
+  assert.equal(chinese.body.error, '接口不存在')
+  assert.ok(response.body.error === '接口不存在' || response.body.error === translate('接口不存在', null, 'en'))
 })
