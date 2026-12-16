@@ -52,6 +52,13 @@ test('Node ESM facade defaults to zh-CN and shares the global runtime', () => {
   assert.ok(Object.isFrozen(catalogs.en))
 })
 
+test('classic iframe scripts can call SynapseI18n by global identifier', () => {
+  const context = vm.createContext({ window: { navigator: { languages: ['en-US'], language: 'en-US' } } })
+  vm.runInContext(source, context)
+  assert.equal(vm.runInContext("SynapseI18n.t('设置')", context), 'Settings')
+  assert.equal(vm.runInContext('SynapseI18n.getLocale()', context), 'en')
+})
+
 test('normalizes language tags and resolves supported locales with zh-CN fallback', () => {
   assert.equal(normalizeLocale('en'), 'en')
   assert.equal(normalizeLocale('EN-us'), 'en')
