@@ -8,6 +8,9 @@
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./i18n": "./i18n.mjs",
+    "./i18n.mjs": "./i18n.mjs",
+    "./i18n.js": "./i18n.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },

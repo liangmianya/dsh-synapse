@@ -28,31 +28,77 @@ globalThis.SynapseI18n = (() => {
   })
   const CATALOGS = Object.freeze({ 'zh-CN': ZH_CN_CATALOG, en: EN_CATALOG })
 
-  let override
+  let memoryOverride = null
+  let fallbackActive = false
+  let fallbackBaseline = null
+  let lastResolvedLocale
+  const localeListeners = new Set()
+  let storageListenerAttached = false
 
   function normalizeLocale(value) {
     if (typeof value !== 'string') return null
     const tag = value.trim().toLowerCase().replace(/_/g, '-')
-    if (tag === 'en' || tag.startsWith('en-')) return 'en'
-    if (tag === 'zh' || tag.startsWith('zh-')) return 'zh-CN'
+    if (/^en(?:-[a-z0-9]{1,8})*$/.test(tag)) return 'en'
+    if (/^zh(?:-[a-z0-9]{1,8})*$/.test(tag)) return 'zh-CN'
     return null
   }
 
-  function parseAcceptLanguage(header) {
-    if (typeof header !== 'string' || header.trim() === '') return []
-    return header.split(',').map((entry, index) => {
-      const [tag, ...params] = entry.split(';')
-      let quality = 1
-      for (const param of params) {
-        const match = /^\s*q\s*=\s*([^\s;]+)\s*$/i.exec(param)
-        if (match === null) continue
-        const value = Number(match[1])
-        if (Number.isFinite(value)) quality = value <= 0 ? 0 : Math.min(1, value)
+  function parseQuality(params) {
+    let quality = 1
+    let seen = false
+    for (const param of params) {
+      const trimmed = param.trim()
+      if (trimmed === '') continue
+      const match = /^q\s*=\s*(.*)$/i.exec(trimmed)
+      if (match === null) {
+        if (/^q\b/i.test(trimmed)) return null
+        continue
       }
-      return { locale: normalizeLocale(tag), quality, index }
-    }).filter(entry => entry.locale !== null && entry.quality > 0)
-      .sort((a, b) => b.quality - a.quality || a.index - b.index)
-      .map(entry => entry.locale)
+      if (seen) return null
+      seen = true
+      const raw = match[1].trim()
+      if (!/^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(raw)) return null
+      quality = Number(raw)
+    }
+    return quality
+  }
+
+  function parseAcceptLanguage(header) {
+    // RFC Accept-Language entries carry only an optional q weight; quoted extension params are not part of the grammar.
+    if (typeof header !== 'string' || header.trim() === '') return []
+    const explicit = new Map()
+    let wildcard = null
+    const entries = header.split(',')
+    for (let index = 0; index < entries.length; index++) {
+      const entry = entries[index].trim()
+      if (entry === '') continue
+      const [rawTag, ...params] = entry.split(';')
+      const tag = rawTag.trim()
+      const quality = parseQuality(params)
+      if (quality === null) continue
+      if (tag === '*') {
+        if (wildcard === null || quality > wildcard.quality) wildcard = { quality, index }
+        continue
+      }
+      const locale = normalizeLocale(tag)
+      if (locale === null) continue
+      const previous = explicit.get(locale)
+      if (previous === undefined || quality > previous.quality) explicit.set(locale, { quality, index })
+    }
+    const candidates = []
+    for (const locale of SUPPORTED_LOCALES) {
+      const match = explicit.get(locale)
+      if (match !== undefined) {
+        if (match.quality > 0) candidates.push({ locale, quality: match.quality, explicit: true, index: match.index })
+      } else if (wildcard !== null && wildcard.quality > 0) {
+        candidates.push({ locale, quality: wildcard.quality, explicit: false, index: wildcard.index })
+      }
+    }
+    candidates.sort((a, b) => b.quality - a.quality
+      || Number(b.explicit) - Number(a.explicit)
+      || a.index - b.index
+      || SUPPORTED_LOCALES.indexOf(a.locale) - SUPPORTED_LOCALES.indexOf(b.locale))
+    return candidates.map(candidate => candidate.locale)
   }
 
   function resolveLocale(input) {
@@ -94,26 +140,126 @@ globalThis.SynapseI18n = (() => {
     }
   }
 
-  function storedOverride() {
-    if (override !== undefined) return override
-    override = null
+  function readStoredOverride() {
+    const store = storage()
+    if (store === null || typeof store.getItem !== 'function') return { readable: false, raw: null, value: null }
     try {
-      const store = storage()
-      if (store !== null && typeof store.getItem === 'function') override = normalizeLocale(store.getItem(LOCALE_STORAGE_KEY))
+      const raw = store.getItem(LOCALE_STORAGE_KEY)
+      return { readable: true, raw: typeof raw === 'string' ? raw : null, value: normalizeLocale(raw) }
     } catch {
-      override = null
+      return { readable: false, raw: null, value: null }
     }
-    return override
   }
 
   function getLocaleOverride() {
-    return storedOverride()
+    const reading = readStoredOverride()
+    if (fallbackActive) {
+      if (!reading.readable || reading.raw === fallbackBaseline) return memoryOverride
+      fallbackActive = false
+      fallbackBaseline = null
+      memoryOverride = reading.value
+      return memoryOverride
+    }
+    if (reading.readable) memoryOverride = reading.value
+    return memoryOverride
   }
 
   function getLocale() {
-    const explicit = storedOverride()
-    if (explicit !== null) return explicit
-    return resolveLocale(browserLanguages())
+    const explicit = getLocaleOverride()
+    const active = explicit !== null ? explicit : resolveLocale(browserLanguages())
+    lastResolvedLocale = active
+    return active
+  }
+
+  function notifyLocaleChange(locale, previousLocale) {
+    for (const listener of [...localeListeners]) {
+      try {
+        listener(locale, previousLocale)
+      } catch {
+        // A failing listener must not break locale switching.
+      }
+    }
+  }
+
+  function handleStorageEvent(event) {
+    if (event === undefined || event === null) return
+    if (event.key !== LOCALE_STORAGE_KEY && event.key !== null) return
+    const previous = fallbackActive
+      ? (memoryOverride ?? resolveLocale(browserLanguages()))
+      : (event.key === null
+        ? (lastResolvedLocale ?? resolveLocale(browserLanguages()))
+        : (normalizeLocale(event.oldValue) ?? resolveLocale(browserLanguages())))
+    fallbackActive = false
+    fallbackBaseline = null
+    const next = getLocale()
+    if (next !== previous) notifyLocaleChange(next, previous)
+  }
+
+  function ensureStorageListener() {
+    if (storageListenerAttached) return
+    try {
+      if (typeof window !== 'undefined' && window !== null && typeof window.addEventListener === 'function') {
+        window.addEventListener('storage', handleStorageEvent)
+        storageListenerAttached = true
+      }
+    } catch {
+      // Storage events are optional; reads still refresh on demand.
+    }
+  }
+
+  function releaseStorageListener() {
+    if (storageListenerAttached === false || localeListeners.size > 0) return
+    try {
+      if (typeof window !== 'undefined' && window !== null && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('storage', handleStorageEvent)
+      }
+    } catch {}
+    storageListenerAttached = false
+  }
+
+  function onLocaleChange(listener) {
+    if (typeof listener !== 'function') throw new TypeError('SynapseI18n.onLocaleChange expects a function')
+    localeListeners.add(listener)
+    ensureStorageListener()
+    return () => {
+      if (!localeListeners.delete(listener)) return
+      releaseStorageListener()
+    }
+  }
+
+  function applyLocale(next) {
+    const before = readStoredOverride()
+    const baseline = before.readable ? before.raw : (fallbackActive ? fallbackBaseline : null)
+    let persisted = false
+    const store = storage()
+    if (store !== null) {
+      try {
+        if (next === null) {
+          if (typeof store.removeItem === 'function') {
+            store.removeItem(LOCALE_STORAGE_KEY)
+            persisted = true
+          }
+        } else if (typeof store.setItem === 'function') {
+          store.setItem(LOCALE_STORAGE_KEY, next)
+          persisted = true
+        }
+      } catch {
+        persisted = false
+      }
+    }
+    if (persisted) {
+      const after = readStoredOverride()
+      const expected = next === null ? null : next
+      if (after.readable && after.raw === expected) {
+        fallbackActive = false
+        fallbackBaseline = null
+        memoryOverride = after.value
+        return
+      }
+    }
+    fallbackActive = true
+    fallbackBaseline = baseline
+    memoryOverride = next
   }
 
   function setLocale(locale) {
@@ -121,20 +267,11 @@ globalThis.SynapseI18n = (() => {
       || (typeof locale === 'string' && (locale.trim() === '' || locale.trim().toLowerCase() === 'auto'))
     const next = auto ? null : normalizeLocale(locale)
     if (!auto && next === null) throw new RangeError(`Unsupported Synapse locale: ${String(locale)}`)
-    override = next
-    try {
-      const store = storage()
-      if (store !== null) {
-        if (next === null) {
-          if (typeof store.removeItem === 'function') store.removeItem(LOCALE_STORAGE_KEY)
-        } else if (typeof store.setItem === 'function') {
-          store.setItem(LOCALE_STORAGE_KEY, next)
-        }
-      }
-    } catch {
-      // Storage can be disabled or full; the in-memory override still applies.
-    }
-    return getLocale()
+    const previous = getLocale()
+    applyLocale(next)
+    const active = getLocale()
+    if (active !== previous) notifyLocaleChange(active, previous)
+    return active
   }
 
   function interpolate(template, params) {
@@ -175,6 +312,7 @@ globalThis.SynapseI18n = (() => {
     getLocale,
     setLocale,
     getLocaleOverride,
+    onLocaleChange,
     t,
     interpolate,
   })

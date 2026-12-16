@@ -14,6 +14,7 @@ export const {
   getLocale,
   setLocale,
   getLocaleOverride,
+  onLocaleChange,
   t,
   interpolate,
 } = i18n
