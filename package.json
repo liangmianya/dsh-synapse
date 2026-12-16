@@ -17,6 +17,8 @@
     "client.js",
     "app.js",
     "browser-cache.js",
+    "i18n.js",
+    "i18n.mjs",
     "deepseek-mark.svg",
     "styles.css",
     "docs",
@@ -25,7 +27,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "node --check index.js && node --check session-bodies.js && node --check client.js && node --check browser-cache.js && node --check app.js",
+    "build": "node --check index.js && node --check session-bodies.js && node --check client.js && node --check browser-cache.js && node --check i18n.js && node --check i18n.mjs && node --check app.js",
     "prepare": "pnpm run build",
     "test": "node --test test/*.test.js"
   },
