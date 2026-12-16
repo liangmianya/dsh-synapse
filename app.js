@@ -2201,10 +2201,10 @@ function updateRegionStatus() {
   const loading = mounting > 0 || pending > 0
   status.hidden = !loading && !unavailable && !limited && !regionView.overview
   status.classList.toggle('is-loading', loading)
-  status.querySelector('span').textContent = loading ? `正在加载此区域 · ${mounting ? `${mounting} 张卡片` : `${pending} 条正文`}`
-    : unavailable ? '部分正文暂未加载，当前显示预览'
-      : limited ? `当前区域显示 ${regionView.cards.length} 张卡片，请放大查看`
-        : '概览模式 · 点击卡片查看完整回答'
+  status.querySelector('span').textContent = loading ? (mounting ? SynapseI18n.t('正在加载此区域 · {count} 张卡片', { count: mounting }) : SynapseI18n.t('正在加载此区域 · {count} 条正文', { count: pending }))
+    : unavailable ? SynapseI18n.t('部分正文暂未加载，当前显示预览')
+      : limited ? SynapseI18n.t('当前区域显示 {count} 张卡片，请放大查看', { count: regionView.cards.length })
+        : SynapseI18n.t('概览模式 · 点击卡片查看完整回答')
   status.querySelector('button').hidden = unavailable === 0
 }
 
@@ -2225,21 +2225,21 @@ function syncCanvasDraft() {
 function canvasScopeControls(threads) {
   const focused = state.focusedThreadId !== null
   const canFocus = threads.some(thread => thread.id === state.activeId)
-  return `<div class="canvas-control-group canvas-scope-controls" role="group" aria-label="地图显示范围"><button type="button" data-action="show-workspace" aria-pressed="${!focused}" ${state.draft !== null ? 'disabled' : ''}>全工作区</button><button type="button" data-action="focus-thread" aria-pressed="${focused}" title="只显示选中会话及其派生分支" ${!canFocus || state.draft !== null ? 'disabled' : ''}>聚焦会话</button></div>`
+  return `<div class="canvas-control-group canvas-scope-controls" role="group" aria-label="${SynapseI18n.t('地图显示范围')}"><button type="button" data-action="show-workspace" aria-pressed="${!focused}" ${state.draft !== null ? 'disabled' : ''}>${SynapseI18n.t('全工作区')}</button><button type="button" data-action="focus-thread" aria-pressed="${focused}" title="${SynapseI18n.t('只显示选中会话及其派生分支')}" ${!canFocus || state.draft !== null ? 'disabled' : ''}>${SynapseI18n.t('聚焦会话')}</button></div>`
 }
 
 function canvasBottomControls() {
   return `<div class="canvas-bottom-controls" data-morph-key="canvas-bottom-controls">
-    <div class="canvas-controls canvas-control-group canvas-tool-controls" role="group" aria-label="画布工具">
-      <button type="button" data-action="canvas-tool" data-canvas-tool="select" aria-pressed="${canvasTool === 'select'}" aria-label="选择与阅读" title="选择与阅读（V）"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m3 2 10 6-4.5 1L7 13Z"/></svg></button>
-      <button type="button" data-action="canvas-tool" data-canvas-tool="pan" aria-pressed="${canvasTool === 'pan'}" aria-label="平移画布" title="平移画布（H）"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M5.5 8V4a1 1 0 0 1 2 0v3M7.5 7V2.5a1 1 0 0 1 2 0V7M9.5 7V3.5a1 1 0 0 1 2 0V8M11.5 7a1 1 0 0 1 2 0v3c0 2.5-1.5 4-4 4h-1c-1.3 0-2.3-.7-3-1.7L2.7 9a1 1 0 0 1 1.5-1.3L5.5 9"/></svg></button>
+    <div class="canvas-controls canvas-control-group canvas-tool-controls" role="group" aria-label="${SynapseI18n.t('画布工具')}">
+      <button type="button" data-action="canvas-tool" data-canvas-tool="select" aria-pressed="${canvasTool === 'select'}" aria-label="${SynapseI18n.t('选择与阅读')}" title="${SynapseI18n.t('选择与阅读（V）')}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m3 2 10 6-4.5 1L7 13Z"/></svg></button>
+      <button type="button" data-action="canvas-tool" data-canvas-tool="pan" aria-pressed="${canvasTool === 'pan'}" aria-label="${SynapseI18n.t('平移画布')}" title="${SynapseI18n.t('平移画布（H）')}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M5.5 8V4a1 1 0 0 1 2 0v3M7.5 7V2.5a1 1 0 0 1 2 0V7M9.5 7V3.5a1 1 0 0 1 2 0V8M11.5 7a1 1 0 0 1 2 0v3c0 2.5-1.5 4-4 4h-1c-1.3 0-2.3-.7-3-1.7L2.7 9a1 1 0 0 1 1.5-1.3L5.5 9"/></svg></button>
     </div>
-    <div class="canvas-controls canvas-control-group canvas-view-controls" role="group" aria-label="定位与缩放">
-      <button type="button" data-action="focus-active" title="居中选中卡片或当前会话（F）" aria-label="定位选中卡片或当前会话"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.5v2.6M8 11.9v2.6M1.5 8h2.6M11.9 8h2.6"/></svg></button>
+    <div class="canvas-controls canvas-control-group canvas-view-controls" role="group" aria-label="${SynapseI18n.t('定位与缩放')}">
+      <button type="button" data-action="focus-active" title="${SynapseI18n.t('居中选中卡片或当前会话（F）')}" aria-label="${SynapseI18n.t('定位选中卡片或当前会话')}"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.5v2.6M8 11.9v2.6M1.5 8h2.6M11.9 8h2.6"/></svg></button>
       <span class="canvas-control-divider" aria-hidden="true"></span>
-      <button type="button" data-action="zoom-out" aria-label="缩小" title="缩小（−）"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3.5 8h9"/></svg></button>
-      <button type="button" data-morph-key="canvas-zoom-menu" data-canvas-menu="zoom" class="canvas-zoom-label" title="缩放与适配" aria-label="缩放 ${Math.round(state.zoom * 100)}%，打开缩放与适配菜单" aria-haspopup="menu" aria-controls="synapse-canvas-zoom-menu" aria-expanded="${activeCanvasMenu?.kind === 'zoom'}"><span data-canvas-zoom-value>${Math.round(state.zoom * 100)}%</span><svg class="canvas-menu-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
-      <button type="button" data-action="zoom-in" aria-label="放大" title="放大（+）"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
+      <button type="button" data-action="zoom-out" aria-label="${SynapseI18n.t('缩小')}" title="${SynapseI18n.t('缩小（−）')}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3.5 8h9"/></svg></button>
+      <button type="button" data-morph-key="canvas-zoom-menu" data-canvas-menu="zoom" class="canvas-zoom-label" title="${SynapseI18n.t('缩放与适配')}" aria-label="${SynapseI18n.t('缩放 {percent}，打开缩放与适配菜单', { percent: `${Math.round(state.zoom * 100)}%` })}" aria-haspopup="menu" aria-controls="synapse-canvas-zoom-menu" aria-expanded="${activeCanvasMenu?.kind === 'zoom'}"><span data-canvas-zoom-value>${Math.round(state.zoom * 100)}%</span><svg class="canvas-menu-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
+      <button type="button" data-action="zoom-in" aria-label="${SynapseI18n.t('放大')}" title="${SynapseI18n.t('放大（+）')}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
     </div>
   </div>`
 }
@@ -2250,7 +2250,7 @@ function renderCanvas() {
     clearViewCaches()
     state.inspectorCardId = null
     state.inspectorOpening = false
-    return `<section class="empty-canvas"><strong>当前工作目录还没有 DSH 对话。</strong><p>点击新会话，在画布中输入第一条消息。</p><div><button class="primary" type="button" data-action="create-session">新建会话</button></div></section>`
+    return `<section class="empty-canvas"><strong>${SynapseI18n.t('当前工作目录还没有 DSH 对话。')}</strong><p>${SynapseI18n.t('点击新会话，在画布中输入第一条消息。')}</p><div><button class="primary" type="button" data-action="create-session">${SynapseI18n.t('新建会话')}</button></div></section>`
   }
   ensureCanvasGraph(threads)
   const cards = state.canvasCards
@@ -2267,11 +2267,11 @@ function renderCanvas() {
   }
   const inspector = state.inspectorCardId === null ? '' : renderCardInspector(canvasGraphCache.allById.get(state.inspectorCardId))
   const focusedThread = threads.find(thread => thread.id === state.focusedThreadId)
-  const focusLabel = focusedThread === undefined ? '' : `<div class="canvas-focus-label" title="${escapeHtml(threadListTitle(focusedThread))}"><strong>聚焦：${escapeHtml(threadListTitle(focusedThread))}</strong><span>含派生分支</span></div>`
-  const focusEmpty = focusedThread !== undefined && cards.length === 0 ? '<div class="canvas-focus-empty">该会话及其分支还没有可显示的对话。</div>' : ''
+  const focusLabel = focusedThread === undefined ? '' : `<div class="canvas-focus-label" title="${escapeHtml(threadListTitle(focusedThread))}"><strong>${SynapseI18n.t('聚焦：{title}', { title: escapeHtml(threadListTitle(focusedThread)) })}</strong><span>${SynapseI18n.t('含派生分支')}</span></div>`
+  const focusEmpty = focusedThread !== undefined && cards.length === 0 ? `<div class="canvas-focus-empty">${SynapseI18n.t('该会话及其分支还没有可显示的对话。')}</div>` : ''
   const canvasTopControls = `<div class="canvas-controls canvas-top-controls" data-morph-key="canvas-top-controls">${canvasScopeControls(threads)}
-    <button type="button" class="canvas-more-button" data-morph-key="canvas-more-menu" data-canvas-menu="more" title="更多画布操作" aria-label="更多画布操作" aria-haspopup="menu" aria-controls="synapse-canvas-more-menu" aria-expanded="${activeCanvasMenu?.kind === 'more'}"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="3" cy="8" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="13" cy="8" r=".8"/></svg></button></div>`
-  return `<section class="canvas-view" data-morph-key="canvas">${canvasTopControls}<div class="canvas-viewport" tabindex="0" role="region" aria-label="会话地图，按问号查看快捷键"><div class="canvas-content" style="transform:translate(${state.canvasCamera.x}px, ${state.canvasCamera.y}px) scale(${state.zoom})"><svg class="connectors" data-morph-key="links:${escapeHtml(state.workspace?.id ?? '')}" data-region-layer></svg><div class="cards-layer" data-morph-key="cards:${escapeHtml(state.workspace?.id ?? '')}" data-region-layer></div></div></div>${focusLabel}${focusEmpty}<div class="region-status" role="status" hidden><i aria-hidden="true"></i><span></span><button type="button" data-action="retry-bodies" hidden>重试</button></div>${canvasBottomControls()}${inspector}</section>`
+    <button type="button" class="canvas-more-button" data-morph-key="canvas-more-menu" data-canvas-menu="more" title="${SynapseI18n.t('更多画布操作')}" aria-label="${SynapseI18n.t('更多画布操作')}" aria-haspopup="menu" aria-controls="synapse-canvas-more-menu" aria-expanded="${activeCanvasMenu?.kind === 'more'}"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="3" cy="8" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="13" cy="8" r=".8"/></svg></button></div>`
+  return `<section class="canvas-view" data-morph-key="canvas">${canvasTopControls}<div class="canvas-viewport" tabindex="0" role="region" aria-label="${SynapseI18n.t('会话地图，按问号查看快捷键')}"><div class="canvas-content" style="transform:translate(${state.canvasCamera.x}px, ${state.canvasCamera.y}px) scale(${state.zoom})"><svg class="connectors" data-morph-key="links:${escapeHtml(state.workspace?.id ?? '')}" data-region-layer></svg><div class="cards-layer" data-morph-key="cards:${escapeHtml(state.workspace?.id ?? '')}" data-region-layer></div></div></div>${focusLabel}${focusEmpty}<div class="region-status" role="status" hidden><i aria-hidden="true"></i><span></span><button type="button" data-action="retry-bodies" hidden>${SynapseI18n.t('重试')}</button></div>${canvasBottomControls()}${inspector}</section>`
 }
 
 function isProcessMessage(message) {
@@ -2280,29 +2280,29 @@ function isProcessMessage(message) {
 }
 
 function processSummary(text) {
-  return text.replace(/\s+/g, ' ').trim().slice(0, 140) || '工具调用记录'
+  return text.replace(/\s+/g, ' ').trim().slice(0, 140) || SynapseI18n.t('工具调用记录')
 }
 
 function bodyNotice(thread, message) {
-  if (bodyLoader.unavailable(thread.id, message.sourceSeq, bodyRevision(message))) return '<p class="body-notice">当前显示预览。<button type="button" data-action="retry-bodies">重新加载正文</button></p>'
-  if (message.previewOnly && !message.hydrated) return '<p class="body-notice">正在加载正文，当前显示预览。</p>'
-  if ((message.hydrated && message.truncated) || message.processTruncated || message.process?.length > 12) return '<p class="body-notice">内容较长，已显示部分正文或工具记录。请在 DSH 中查看完整内容。</p>'
+  if (bodyLoader.unavailable(thread.id, message.sourceSeq, bodyRevision(message))) return `<p class="body-notice">${SynapseI18n.t('当前显示预览。')}<button type="button" data-action="retry-bodies">${SynapseI18n.t('重新加载正文')}</button></p>`
+  if (message.previewOnly && !message.hydrated) return `<p class="body-notice">${SynapseI18n.t('正在加载正文，当前显示预览。')}</p>`
+  if ((message.hydrated && message.truncated) || message.processTruncated || message.process?.length > 12) return `<p class="body-notice">${SynapseI18n.t('内容较长，已显示部分正文或工具记录。请在 DSH 中查看完整内容。')}</p>`
   return ''
 }
 
 function threadMessage(thread, message) {
   const isUser = message.kind === 'user'
-  const label = isUser ? '你' : message.kind === 'assistant' ? 'DSH' : message.kind === 'error' ? '错误' : '记录'
+  const label = isUser ? SynapseI18n.t('你') : message.kind === 'assistant' ? 'DSH' : message.kind === 'error' ? SynapseI18n.t('错误') : SynapseI18n.t('记录')
   const branch = message.kind === 'assistant' && Number.isInteger(message.sourceSeq)
-    ? `<button class="message-branch" data-action="open-branch" data-thread="${thread.id}" data-seq="${message.sourceSeq}" title="从此回答创建分支"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4.5 3v6a2.5 2.5 0 0 0 2.5 2.5H12"/><circle cx="4.5" cy="3" r="1.5"/><circle cx="11.5" cy="12" r="1.5"/></svg>分支</button>`
+    ? `<button class="message-branch" data-action="open-branch" data-thread="${thread.id}" data-seq="${message.sourceSeq}" title="${SynapseI18n.t('从此回答创建分支')}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4.5 3v6a2.5 2.5 0 0 0 2.5 2.5H12"/><circle cx="4.5" cy="3" r="1.5"/><circle cx="11.5" cy="12" r="1.5"/></svg>${SynapseI18n.t('分支')}</button>`
     : ''
   const messageId = `${thread.id}:${message.sourceSeq ?? `${message.kind}:${message.at}`}`
   const collapsible = isProcessMessage(message)
   const expanded = state.expandedMessageIds.has(messageId)
-  const fold = collapsible ? `<button class="message-fold" data-action="toggle-message" data-message="${escapeHtml(messageId)}" aria-label="${expanded ? '收起过程记录' : '展开过程记录'}" title="${expanded ? '收起' : '展开'}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></button>` : ''
+  const fold = collapsible ? `<button class="message-fold" data-action="toggle-message" data-message="${escapeHtml(messageId)}" aria-label="${expanded ? SynapseI18n.t('收起过程记录') : SynapseI18n.t('展开过程记录')}" title="${expanded ? SynapseI18n.t('收起') : SynapseI18n.t('展开')}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></button>` : ''
   const process = Array.isArray(message.process) && message.process.length > 0 ? message.process : null
-  const body = message.pending && message.text === '' ? '<p class="message-streaming"><span class="streaming-dot"></span>正在回复</p>'
-    : `${collapsible && !expanded ? `<p class="message-summary">${escapeHtml(processSummary(message.text))}</p>` : renderMarkdown(message.text, !message.pending)}${message.pending ? '<p class="message-streaming"><span class="streaming-dot"></span>正在回复</p>' : ''}${process === null ? '' : processRecords(process, messageId)}${bodyNotice(thread, message)}`
+  const body = message.pending && message.text === '' ? `<p class="message-streaming"><span class="streaming-dot"></span>${SynapseI18n.t('正在回复')}</p>`
+    : `${collapsible && !expanded ? `<p class="message-summary">${escapeHtml(processSummary(message.text))}</p>` : renderMarkdown(message.text, !message.pending)}${message.pending ? `<p class="message-streaming"><span class="streaming-dot"></span>${SynapseI18n.t('正在回复')}</p>` : ''}${process === null ? '' : processRecords(process, messageId)}${bodyNotice(thread, message)}`
   const avatar = isUser ? '' : '<span class="message-avatar" aria-hidden="true"></span>'
   return `<article class="message message-${message.kind}${message.pending ? ' message-pending' : ''}${collapsible ? ' message-collapsible' : ''}${expanded ? ' expanded' : ''}" data-message-seq="${Number.isInteger(message.sourceSeq) ? message.sourceSeq : ''}"><header>${avatar}<span class="message-role">${label}</span><time>${formatTime(message.at)}</time>${branch}${fold}</header><div class="message-body">${body}</div></article>`
 }
@@ -2329,16 +2329,16 @@ function processRecords(process, messageId) {
     const entryKey = `${key}:${index}`
     const entryExpanded = state.expandedMessageIds.has(entryKey)
     const state_ = processState(entry)
-    const status = state_ === 'failed' ? '失败' : state_ === 'pending' ? '等待结果' : '完成'
+    const status = state_ === 'failed' ? SynapseI18n.t('失败') : state_ === 'pending' ? SynapseI18n.t('等待结果') : SynapseI18n.t('完成')
     const statusClass = state_ === 'failed' ? ' process-status-error' : state_ === 'pending' ? ' process-status-pending' : ' process-status-done'
     const argumentsHtml = entryExpanded && typeof entry.arguments === 'string' && entry.arguments !== '' ? `<pre class="process-args">${escapeHtml(entry.arguments.slice(0, 8192))}</pre>` : ''
     const outcomeHtml = !entryExpanded ? '' : state_ === 'failed' && typeof entry.error === 'string' && entry.error !== ''
       ? `<pre class="process-error">${escapeHtml(entry.error.slice(0, 8192))}</pre>`
       : typeof entry.result === 'string' && entry.result !== '' ? `<pre class="process-result">${escapeHtml(entry.result.slice(0, 8192))}</pre>` : ''
     const truncated = entry.truncated || ['arguments', 'result', 'error'].some(field => typeof entry[field] === 'string' && entry[field].length > 8192)
-    return `<div class="process-entry${entryExpanded ? ' expanded' : ''}"><button class="process-entry-fold" data-action="toggle-message" data-message="${escapeHtml(entryKey)}"><span class="process-entry-name">${escapeHtml(entry.name)}</span><span class="process-status${statusClass}">${status}</span></button>${entryExpanded ? `<div class="process-entry-body">${argumentsHtml}${outcomeHtml}${truncated ? '<p class="body-notice">工具内容已截断，请在 DSH 中查看完整记录。</p>' : ''}</div>` : ''}</div>`
+    return `<div class="process-entry${entryExpanded ? ' expanded' : ''}"><button class="process-entry-fold" data-action="toggle-message" data-message="${escapeHtml(entryKey)}"><span class="process-entry-name">${escapeHtml(entry.name)}</span><span class="process-status${statusClass}">${status}</span></button>${entryExpanded ? `<div class="process-entry-body">${argumentsHtml}${outcomeHtml}${truncated ? `<p class="body-notice">${SynapseI18n.t('工具内容已截断，请在 DSH 中查看完整记录。')}</p>` : ''}</div>` : ''}</div>`
   }).join('') : ''
-  return `<section class="process-records${expanded ? ' expanded' : ''}"><button class="process-records-fold" data-action="toggle-message" data-message="${escapeHtml(key)}"><span>${expanded ? '收起过程记录' : '过程记录'}</span><span class="process-count">${process.length}</span></button>${expanded ? entries : ''}</section>`
+  return `<section class="process-records${expanded ? ' expanded' : ''}"><button class="process-records-fold" data-action="toggle-message" data-message="${escapeHtml(key)}"><span>${expanded ? SynapseI18n.t('收起过程记录') : SynapseI18n.t('过程记录')}</span><span class="process-count">${process.length}</span></button>${expanded ? entries : ''}</section>`
 }
 
 function messagesForCard(card) {
@@ -2378,7 +2378,7 @@ function inspectorProcessEntries(messages) {
       if (previous !== undefined && processState(previous) === 'pending') {
         previous.status = 'done'
         previous.result = message.text
-      } else entries.push({ name: '工具结果', arguments: null, status: 'done', result: message.text })
+      } else entries.push({ name: SynapseI18n.t('工具结果'), arguments: null, status: 'done', result: message.text })
     }
   }
   return entries
@@ -2391,17 +2391,17 @@ function renderCardInspector(card) {
   if (thread === null) return ''
   const process = inspectorProcessEntries(messages).slice(0, 12)
   const answer = card.answer === null
-    ? card.error === null ? '<p class="card-inspector-pending">等待助手回复</p>' : ''
-    : `<article class="card-inspector-answer">${renderMarkdown(card.answer.text, !card.answer.pending)}${card.answer.pending ? '<p class="card-inspector-pending">正在回复</p>' : ''}</article>`
-  const error = card.error === null ? '' : `<section class="card-inspector-error" role="alert"><strong>本轮未完成</strong><p>${escapeHtml(card.error.text)}</p></section>`
+    ? card.error === null ? `<p class="card-inspector-pending">${SynapseI18n.t('等待助手回复')}</p>` : ''
+    : `<article class="card-inspector-answer">${renderMarkdown(card.answer.text, !card.answer.pending)}${card.answer.pending ? `<p class="card-inspector-pending">${SynapseI18n.t('正在回复')}</p>` : ''}</article>`
+  const error = card.error === null ? '' : `<section class="card-inspector-error" role="alert"><strong>${SynapseI18n.t('本轮未完成')}</strong><p>${escapeHtml(card.error.text)}</p></section>`
   const processRecordsHtml = process.length === 0 ? '' : processRecords(process, `${thread.id}:${card.id}:inspector`)
-  const continueAction = card.canContinue === true ? `<button type="button" data-action="open-continue" data-thread="${thread.id}" data-card="${escapeHtml(card.id)}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3.5 2.5v-2.5h-1.5Z"/><path d="M8 5.5v3M6.5 7h3"/></svg>继续追问</button>` : ''
+  const continueAction = card.canContinue === true ? `<button type="button" data-action="open-continue" data-thread="${thread.id}" data-card="${escapeHtml(card.id)}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3.5 2.5v-2.5h-1.5Z"/><path d="M8 5.5v3M6.5 7h3"/></svg>${SynapseI18n.t('继续追问')}</button>` : ''
   const branch = Number.isInteger(card.answer?.sourceSeq)
-    ? `<button type="button" data-action="open-branch" data-thread="${thread.id}" data-card="${escapeHtml(card.id)}" data-seq="${card.answer.sourceSeq}"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.5"/><circle cx="12" cy="3.5" r="1.5"/><circle cx="12" cy="12.5" r="1.5"/><path d="M5.5 3.5h2A2.5 2.5 0 0 1 10 6v5"/></svg>创建分支</button>`
+    ? `<button type="button" data-action="open-branch" data-thread="${thread.id}" data-card="${escapeHtml(card.id)}" data-seq="${card.answer.sourceSeq}"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.5"/><circle cx="12" cy="3.5" r="1.5"/><circle cx="12" cy="12.5" r="1.5"/><path d="M5.5 3.5h2A2.5 2.5 0 0 1 10 6v5"/></svg>${SynapseI18n.t('创建分支')}</button>`
     : ''
-  const openDshAction = `<button class="primary" type="button" data-action="open-dsh" data-thread="${thread.id}" data-seq="${Number.isInteger(card.answer?.sourceSeq) ? card.answer.sourceSeq : ''}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M7 3.5H4.5A1.5 1.5 0 0 0 3 5v6.5A1.5 1.5 0 0 0 4.5 13H11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M9.5 3.5h3v3M12.4 3.6 7.5 8.5"/></svg>在 DSH 中打开</button>`
+  const openDshAction = `<button class="primary" type="button" data-action="open-dsh" data-thread="${thread.id}" data-seq="${Number.isInteger(card.answer?.sourceSeq) ? card.answer.sourceSeq : ''}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M7 3.5H4.5A1.5 1.5 0 0 0 3 5v6.5A1.5 1.5 0 0 0 4.5 13H11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M9.5 3.5h3v3M12.4 3.6 7.5 8.5"/></svg>${SynapseI18n.t('在 DSH 中打开')}</button>`
   const notices = messages.map(message => bodyNotice(thread, message)).filter(Boolean)
-  return `<aside class="card-inspector${state.inspectorOpening ? ' is-opening' : ''}" aria-label="卡片详情" data-inspector-card="${escapeHtml(card.id)}"><header class="card-inspector-head"><div><div class="card-inspector-meta"><span>第 ${card.turnIndex + 1} 轮</span>${card.error === null ? '' : '<span class="card-inspector-error-status">失败</span>'}${process.length > 0 ? `<span>工具 ${process.length}</span>` : ''}</div><h2 title="${escapeHtml(card.question)}">${escapeHtml(card.question)}</h2></div><button class="card-inspector-close" type="button" data-action="close-card-inspector" aria-label="关闭卡片详情" title="关闭"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button></header><div class="card-inspector-scroll">${error}${answer}${processRecordsHtml}${notices[0] ?? ''}</div><footer class="card-inspector-actions">${continueAction}${branch}${openDshAction}</footer></aside>`
+  return `<aside class="card-inspector${state.inspectorOpening ? ' is-opening' : ''}" aria-label="${SynapseI18n.t('卡片详情')}" data-inspector-card="${escapeHtml(card.id)}"><header class="card-inspector-head"><div><div class="card-inspector-meta"><span>${SynapseI18n.t('第 {turn} 轮', { turn: card.turnIndex + 1 })}</span>${card.error === null ? '' : `<span class="card-inspector-error-status">${SynapseI18n.t('失败')}</span>`}${process.length > 0 ? `<span>${SynapseI18n.t('工具 {count}', { count: process.length })}</span>` : ''}</div><h2 title="${escapeHtml(card.question)}">${escapeHtml(card.question)}</h2></div><button class="card-inspector-close" type="button" data-action="close-card-inspector" aria-label="${SynapseI18n.t('关闭卡片详情')}" title="${SynapseI18n.t('关闭')}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button></header><div class="card-inspector-scroll">${error}${answer}${processRecordsHtml}${notices[0] ?? ''}</div><footer class="card-inspector-actions">${continueAction}${branch}${openDshAction}</footer></aside>`
 }
 
 function detailPage(thread) {
@@ -2435,22 +2435,22 @@ function renderThread() {
   const messages = page.messages
   const waiting = state.pendingReplies.has(thread.dshSessionId)
   const latestAssistantSeq = [...messages].reverse().find(message => Number.isInteger(message.sourceSeq))?.sourceSeq
-  const pager = `<nav class="detail-pages" aria-label="会话历史翻页"><button data-action="detail-prev" data-thread="${thread.id}" ${page.start === 0 ? 'disabled' : ''}>上一页</button><span>${page.total === 0 ? '暂无消息' : `${page.start + 1}–${page.start + messages.length} / ${page.total} 条消息`}</span><button data-action="detail-next" data-thread="${thread.id}" ${page.start >= page.lastStart ? 'disabled' : ''}>下一页</button></nav>`
+  const pager = `<nav class="detail-pages" aria-label="${SynapseI18n.t('会话历史翻页')}"><button data-action="detail-prev" data-thread="${thread.id}" ${page.start === 0 ? 'disabled' : ''}>${SynapseI18n.t('上一页')}</button><span>${page.total === 0 ? SynapseI18n.t('暂无消息') : SynapseI18n.t('{start}–{end} / {total} 条消息', { start: page.start + 1, end: page.start + messages.length, total: page.total })}</span><button data-action="detail-next" data-thread="${thread.id}" ${page.start >= page.lastStart ? 'disabled' : ''}>${SynapseI18n.t('下一页')}</button></nav>`
   return `<section class="detail-view">
     <header class="detail-head">
       <div class="detail-head-title">
-        <div class="detail-head-meta"><span class="detail-badge">${thread.parentId === null ? '会话' : '分支'}</span>${thread.dshSessionTitle ?? thread.title ? `<span class="detail-subtitle">${escapeHtml(thread.dshSessionTitle ?? thread.title)}</span>` : ''}</div>
+        <div class="detail-head-meta"><span class="detail-badge">${thread.parentId === null ? SynapseI18n.t('会话') : SynapseI18n.t('分支')}</span>${thread.dshSessionTitle ?? thread.title ? `<span class="detail-subtitle">${escapeHtml(thread.dshSessionTitle ?? thread.title)}</span>` : ''}</div>
         <h1 title="${escapeHtml(questionFor(thread))}">${escapeHtml(questionFor(thread))}</h1>
       </div>
       <div class="detail-head-actions">
-        <button type="button" data-action="open-dsh" data-thread="${thread.id}" data-seq="${Number.isInteger(latestAssistantSeq) ? latestAssistantSeq : ''}" title="在原生对话中打开此会话"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M7 3.5H4.5A1.5 1.5 0 0 0 3 5v6.5A1.5 1.5 0 0 0 4.5 13H11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M9.5 3.5h3v3M12.4 3.6 7.5 8.5"/></svg>在 DSH 中打开</button>
-        <button type="button" data-action="open-branch" data-thread="${thread.id}" title="基于最新回答创建分支"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.5"/><circle cx="12" cy="3.5" r="1.5"/><circle cx="12" cy="12.5" r="1.5"/><path d="M5.5 3.5h2A2.5 2.5 0 0 1 10 6v5"/></svg>创建分支</button>
-        <button type="button" class="primary" data-action="show-canvas"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m6.5 3.5-4 4.5 4 4.5M3 8h10"/></svg>返回画布</button>
+        <button type="button" data-action="open-dsh" data-thread="${thread.id}" data-seq="${Number.isInteger(latestAssistantSeq) ? latestAssistantSeq : ''}" title="${SynapseI18n.t('在原生对话中打开此会话')}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M7 3.5H4.5A1.5 1.5 0 0 0 3 5v6.5A1.5 1.5 0 0 0 4.5 13H11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M9.5 3.5h3v3M12.4 3.6 7.5 8.5"/></svg>${SynapseI18n.t('在 DSH 中打开')}</button>
+        <button type="button" data-action="open-branch" data-thread="${thread.id}" title="${SynapseI18n.t('基于最新回答创建分支')}"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.5"/><circle cx="12" cy="3.5" r="1.5"/><circle cx="12" cy="12.5" r="1.5"/><path d="M5.5 3.5h2A2.5 2.5 0 0 1 10 6v5"/></svg>${SynapseI18n.t('创建分支')}</button>
+        <button type="button" class="primary" data-action="show-canvas"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m6.5 3.5-4 4.5 4 4.5M3 8h10"/></svg>${SynapseI18n.t('返回画布')}</button>
       </div>
     </header>
     ${pager}
-    <div class="detail-scroll">${messages.map(message => threadMessage(thread, message)).join('') || '<div class="note-empty">等待这条会话的第一条消息。</div>'}</div>
-    <form class="message-composer" data-compose="${thread.id}"><textarea maxlength="4000" aria-label="继续当前会话" placeholder="继续当前会话…" ${waiting ? 'disabled' : ''}></textarea><button class="primary" type="submit" ${waiting ? 'disabled' : ''}>${waiting ? '等待回复' : '发送'}</button></form>
+    <div class="detail-scroll">${messages.map(message => threadMessage(thread, message)).join('') || `<div class="note-empty">${SynapseI18n.t('等待这条会话的第一条消息。')}</div>`}</div>
+    <form class="message-composer" data-compose="${thread.id}"><textarea maxlength="4000" aria-label="${SynapseI18n.t('继续当前会话')}" placeholder="${SynapseI18n.t('继续当前会话…')}" ${waiting ? 'disabled' : ''}></textarea><button class="primary" type="submit" ${waiting ? 'disabled' : ''}>${waiting ? SynapseI18n.t('等待回复') : SynapseI18n.t('发送')}</button></form>
   </section>`
 }
 
@@ -2488,17 +2488,17 @@ function render() {
   const choices = workspaceChoices()
   const selectedWorkspaceId = state.selectedDshWorkspaceId ?? workspace?.id
   const detailAvailable = currentThread() !== null
-  const canvasTabs = `<nav class="canvas-tabs" aria-label="会话地图视图"><button class="${state.mode === 'canvas' ? 'active' : ''}" data-action="show-canvas">地图</button><button class="${state.mode === 'thread' ? 'active' : ''}" data-action="show-thread" data-thread="${state.activeId ?? ''}" ${detailAvailable ? '' : 'disabled'}>详情</button></nav>`
+  const canvasTabs = `<nav class="canvas-tabs" aria-label="${SynapseI18n.t('会话地图视图')}"><button class="${state.mode === 'canvas' ? 'active' : ''}" data-action="show-canvas">${SynapseI18n.t('地图')}</button><button class="${state.mode === 'thread' ? 'active' : ''}" data-action="show-thread" data-thread="${state.activeId ?? ''}" ${detailAvailable ? '' : 'disabled'}>${SynapseI18n.t('详情')}</button></nav>`
   morphInto(app, `<main class="synapse-shell ${state.sidebarCollapsed ? 'sidebar-collapsed' : ''}">
     <aside class="sidebar">
-      <div class="sidebar-brand-row"><div class="brand" aria-label="Synapse"><svg class="brand-mark" aria-hidden="true" viewBox="0 0 32 32" fill="none"><path d="M9 10.5 16 7l7 3.5M9 10.5v8L16 22m0-15v15m7-11.5v8L16 22"/><circle cx="9" cy="10" r="2.5"/><circle cx="23" cy="10" r="2.5"/><circle cx="16" cy="23" r="2.5"/></svg><strong>Synapse</strong></div>${state.hostToggleVisible ? '' : `<button class="sidebar-toggle" type="button" data-action="toggle-host-sidebar" aria-label="${state.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}" title="${state.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="1.75" width="12.5" height="12.5" rx="2.25"/><path d="M6 2v12"/></svg></button>`}</div>
-      <button class="new-workspace" type="button" data-action="create-session" ${state.draft !== null ? 'disabled' : ''}><svg class="new-session-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.75v6.5M4.75 8h6.5"/></svg><span>新会话</span></button>
-      <div class="workspace-label"><span>工作区</span><span class="workspace-select"><svg class="workspace-folder-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 4.75h3l1.2 1.5h6.8v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"/></svg>${styledSelect({ id: 'synapse-workspace-select', label: '选择工作区', value: selectedWorkspaceId, disabled: state.draft !== null, attributes: 'data-action="select-workspace"', options: choices.map(item => ({ value: item.id, label: item.title, title: item.path ?? item.title })) })}</span></div>
-      <div class="sidebar-heading"><span>会话</span></div>
-      <nav class="thread-tree">${threads.map(thread => `<button class="tree-row ${thread.id === state.activeId ? 'active' : ''}" data-action="select-thread" data-thread="${thread.id}" style="--thread-color:#374151"><span class="tree-dot"></span><span>${escapeHtml(threadListTitle(thread))}</span>${thread.parentId === null ? '' : '<i>分支</i>'}</button>`).join('') || '<p class="tree-empty">暂未同步会话</p>'}</nav>
+      <div class="sidebar-brand-row"><div class="brand" aria-label="Synapse" data-tagline="${escapeHtml(SynapseI18n.t('非线性工作台'))}"><svg class="brand-mark" aria-hidden="true" viewBox="0 0 32 32" fill="none"><path d="M9 10.5 16 7l7 3.5M9 10.5v8L16 22m0-15v15m7-11.5v8L16 22"/><circle cx="9" cy="10" r="2.5"/><circle cx="23" cy="10" r="2.5"/><circle cx="16" cy="23" r="2.5"/></svg><strong>Synapse</strong></div>${state.hostToggleVisible ? '' : `<button class="sidebar-toggle" type="button" data-action="toggle-host-sidebar" aria-label="${state.sidebarCollapsed ? SynapseI18n.t('展开侧边栏') : SynapseI18n.t('收起侧边栏')}" title="${state.sidebarCollapsed ? SynapseI18n.t('展开侧边栏') : SynapseI18n.t('收起侧边栏')}"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="1.75" width="12.5" height="12.5" rx="2.25"/><path d="M6 2v12"/></svg></button>`}</div>
+      <button class="new-workspace" type="button" data-action="create-session" ${state.draft !== null ? 'disabled' : ''}><svg class="new-session-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.75v6.5M4.75 8h6.5"/></svg><span>${SynapseI18n.t('新会话')}</span></button>
+      <div class="workspace-label"><span>${SynapseI18n.t('工作区')}</span><span class="workspace-select"><svg class="workspace-folder-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 4.75h3l1.2 1.5h6.8v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"/></svg>${styledSelect({ id: 'synapse-workspace-select', label: SynapseI18n.t('选择工作区'), value: selectedWorkspaceId, disabled: state.draft !== null, attributes: 'data-action="select-workspace"', options: choices.map(item => { const title = item.title === 'DSH 任务' ? SynapseI18n.t('DSH 任务') : item.title; return { value: item.id, label: title, title: item.path ?? title } }) })}</span></div>
+      <div class="sidebar-heading"><span>${SynapseI18n.t('会话')}</span></div>
+      <nav class="thread-tree">${threads.map(thread => `<button class="tree-row ${thread.id === state.activeId ? 'active' : ''}" data-action="select-thread" data-thread="${thread.id}" style="--thread-color:#374151"><span class="tree-dot"></span><span>${escapeHtml(threadListTitle(thread))}</span>${thread.parentId === null ? '' : `<i>${SynapseI18n.t('分支')}</i>`}</button>`).join('') || `<p class="tree-empty">${SynapseI18n.t('暂未同步会话')}</p>`}</nav>
       <footer class="sidebar-footer">${settingsButton()}</footer>
     </aside>
-    <header class="topbar" aria-hidden="true"></header><section class="main-stage">${state.error ? `<div class="status-message" role="alert"><span>${escapeHtml(state.error)}</span><button data-action="dismiss-error" aria-label="关闭" title="关闭">×</button></div>` : ''}${canvasTabs}${view}${selectionFollowupButton()}</section>
+    <header class="topbar" aria-hidden="true"></header><section class="main-stage">${state.error ? `<div class="status-message" role="alert"><span>${escapeHtml(state.error)}</span><button data-action="dismiss-error" aria-label="${SynapseI18n.t('关闭')}" title="${SynapseI18n.t('关闭')}">×</button></div>` : ''}${canvasTabs}${view}${selectionFollowupButton()}</section>
   </main>`)
   syncSelectControls(app)
   syncCanvasMenus()
@@ -2917,7 +2917,7 @@ function syncCanvasZoomLabel() {
   const value = `${Math.round(state.zoom * 100)}%`
   const label = button.querySelector('[data-canvas-zoom-value]')
   if (label !== null) label.textContent = value
-  button.setAttribute('aria-label', `缩放 ${value}，打开缩放与适配菜单`)
+  button.setAttribute('aria-label', SynapseI18n.t('缩放 {percent}，打开缩放与适配菜单', { percent: value }))
 }
 
 function zoomCanvas(viewport, nextZoom, clientX, clientY, anchor = null) {
@@ -3158,20 +3158,20 @@ function openShortcutHelp() {
   dialog.className = 'settings-dialog shortcut-dialog'
   dialog.setAttribute('aria-labelledby', 'synapse-shortcuts-title')
   const rows = [
-    ['V / H', '选择阅读 / 持续平移模式'],
-    ['Space + 左键拖动', '临时平移画布'],
-    ['中键拖动 / 空白处拖动', '平移画布'],
-    ['滚轮 / Shift + 滚轮', '纵向 / 横向平移（默认）'],
-    ['Ctrl / ⌘ + 滚轮', '以鼠标位置缩放；触控板捏合也可缩放'],
-    ['标题拖动 / 标题双击', '移动卡片 / 打开完整会话'],
-    ['+ / − / 0', '中心缩放 / 恢复 100%'],
-    ['Shift + 1 / Shift + 2', '适配当前范围 / 适配选中卡片'],
-    ['F', '居中选中卡片或当前会话末轮，保持缩放'],
-    ['Esc', '取消手势 → 关闭菜单或弹窗 → 输入框失焦 → 关闭阅读面板'],
-    ['Ctrl / ⌘ + Enter', '发送消息（默认 Enter 换行）'],
-    ['?', '打开此快捷键帮助'],
+    ['V / H', SynapseI18n.t('选择阅读 / 持续平移模式')],
+    [SynapseI18n.t('Space + 左键拖动'), SynapseI18n.t('临时平移画布')],
+    [SynapseI18n.t('中键拖动 / 空白处拖动'), SynapseI18n.t('平移画布')],
+    [SynapseI18n.t('滚轮 / Shift + 滚轮'), SynapseI18n.t('纵向 / 横向平移（默认）')],
+    [SynapseI18n.t('Ctrl / ⌘ + 滚轮'), SynapseI18n.t('以鼠标位置缩放；触控板捏合也可缩放')],
+    [SynapseI18n.t('标题拖动 / 标题双击'), SynapseI18n.t('移动卡片 / 打开完整会话')],
+    ['+ / − / 0', SynapseI18n.t('中心缩放 / 恢复 100%')],
+    ['Shift + 1 / Shift + 2', SynapseI18n.t('适配当前范围 / 适配选中卡片')],
+    ['F', SynapseI18n.t('居中选中卡片或当前会话末轮，保持缩放')],
+    ['Esc', SynapseI18n.t('取消手势 → 关闭菜单或弹窗 → 输入框失焦 → 关闭阅读面板')],
+    ['Ctrl / ⌘ + Enter', SynapseI18n.t('发送消息（默认 Enter 换行）')],
+    ['?', SynapseI18n.t('打开此快捷键帮助')],
   ]
-  dialog.innerHTML = `<header class="settings-head"><h2 id="synapse-shortcuts-title">操作与快捷键</h2><button type="button" aria-label="关闭快捷键帮助" autofocus>×</button></header><div class="settings-body"><table class="shortcut-table"><tbody>${rows.map(([keys, label]) => `<tr><th scope="row"><kbd>${escapeHtml(keys)}</kbd></th><td>${escapeHtml(label)}</td></tr>`).join('')}</tbody></table><p>地图快捷键仅在地图获得焦点时生效。正文可拖选文字、双击选词；单击卡片打开阅读面板。滚轮和发送方式可在设置中调整。离开地图请点击顶部「对话」。</p></div>`
+  dialog.innerHTML = `<header class="settings-head"><h2 id="synapse-shortcuts-title">${SynapseI18n.t('操作与快捷键')}</h2><button type="button" aria-label="${SynapseI18n.t('关闭快捷键帮助')}" autofocus>×</button></header><div class="settings-body"><table class="shortcut-table"><tbody>${rows.map(([keys, label]) => `<tr><th scope="row"><kbd>${escapeHtml(keys)}</kbd></th><td>${escapeHtml(label)}</td></tr>`).join('')}</tbody></table><p>${SynapseI18n.t('地图快捷键仅在地图获得焦点时生效。正文可拖选文字、双击选词；单击卡片打开阅读面板。滚轮和发送方式可在设置中调整。离开地图请点击顶部「对话」。')}</p></div>`
   dialog.querySelector('button').addEventListener('click', () => dialog.close())
   dialog.addEventListener('close', () => {
     dialog.remove()
@@ -3490,7 +3490,7 @@ app.addEventListener('click', async event => {
     if (button.dataset.action === 'create-session') openNewSession()
     if (button.dataset.action === 'open-current' && state.currentDsh !== null) post('synapse:open-session', { sessionId: state.currentDsh.id })
     if (button.dataset.action === 'select-thread' && thread !== undefined) {
-      if (state.focusedThreadId !== null && state.draft !== null) return setError('请先完成或取消正在编辑的追问或分支')
+      if (state.focusedThreadId !== null && state.draft !== null) return setError(SynapseI18n.t('请先完成或取消正在编辑的追问或分支'))
       state.mapCardSessionSwitches.clear()
       state.activeId = thread.id
       state.selectedCardId = null
@@ -3525,7 +3525,7 @@ app.addEventListener('click', async event => {
         const visibleCards = conversationGraphView(scopedConversationCards(allCards, visibleThreads(state.workspace.threads)), nextCollapsed).cards
         const visibleIds = new Set(visibleCards.map(card => card.id))
         const draftParentId = draftPlacement(allCards)?.parent.id
-        if (draftParentId !== undefined && !visibleIds.has(draftParentId)) return setError('请先完成或取消正在编辑的追问或分支')
+        if (draftParentId !== undefined && !visibleIds.has(draftParentId)) return setError(SynapseI18n.t('请先完成或取消正在编辑的追问或分支'))
         // The active session may be hidden too; only an unfinished draft
         // requires its source card to remain visible.
       }
@@ -3540,7 +3540,7 @@ app.addEventListener('click', async event => {
     if (button.dataset.action === 'open-continue' && thread !== undefined) openContinue(thread, button.dataset.card)
     if (button.dataset.action === 'open-branch' && thread !== undefined) {
       const requestedSeq = Number(button.dataset.seq)
-      if (button.dataset.card !== undefined && !Number.isInteger(requestedSeq)) return setError('请等待这张卡片的最终回答后再创建分支')
+      if (button.dataset.card !== undefined && !Number.isInteger(requestedSeq)) return setError(SynapseI18n.t('请等待这张卡片的最终回答后再创建分支'))
       const fallbackSeq = latestMessage(thread, 'assistant')?.sourceSeq
       openBranch(thread, Number.isInteger(requestedSeq) ? requestedSeq : fallbackSeq, button.dataset.card)
     }
@@ -3549,7 +3549,7 @@ app.addEventListener('click', async event => {
     if (button.dataset.action === 'open-dsh' && thread?.dshSessionId !== null) post('synapse:open-session', { sessionId: thread.dshSessionId, seq: Number.isInteger(Number(button.dataset.seq)) ? Number(button.dataset.seq) : undefined })
     if (button.dataset.action === 'archive-thread' && thread !== undefined) await archiveThread(thread)
     if (button.dataset.action === 'focus-thread' || button.dataset.action === 'show-workspace') {
-      if (state.draft !== null) return setError('请先完成或取消正在编辑的追问或分支')
+      if (state.draft !== null) return setError(SynapseI18n.t('请先完成或取消正在编辑的追问或分支'))
       if (button.dataset.action === 'focus-thread' && state.focusedThreadId !== null) return
       if (setCanvasFocus(button.dataset.action === 'show-workspace' ? null : state.activeId)) render()
     }
@@ -3791,7 +3791,7 @@ async function pollProjection() {
     projectionPollAfter = Date.now() + Math.min(30_000, 1_000 * 2 ** Math.min(projectionPollFailures, 5))
     // An old workspace request cannot put an error over a newer user choice.
     if (workspaceId === targetWorkspaceId()) {
-      const message = `自动刷新失败：${error instanceof Error ? error.message : String(error)}`
+      const message = SynapseI18n.t('自动刷新失败：{message}', { message: error instanceof Error ? error.message : String(error) })
       if (projectionPollError !== message) {
         const mayShowError = state.error === '' || state.error === projectionPollError
         projectionPollError = message
