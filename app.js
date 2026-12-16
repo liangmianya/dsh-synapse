@@ -1743,7 +1743,7 @@ function settingsControls() {
     options: options.map(([value, label]) => ({ value, label })),
   })
   const localeLabel = SynapseI18n.t('界面语言')
-  const localeRow = `<div class="settings-row"><span><strong>${escapeHtml(localeLabel)}</strong><small>${escapeHtml(SynapseI18n.t('更改立即生效，仅保存在本机'))}</small></span>${styledSelect({
+  const localeRow = `<div class="settings-row settings-row-language"><span><strong>${escapeHtml(localeLabel)}</strong><small>${escapeHtml(SynapseI18n.t('更改立即生效，仅保存在本机'))}</small></span>${styledSelect({
     id: 'synapse-pref-locale', label: localeLabel, value: SynapseI18n.getLocaleOverride() ?? 'auto', attributes: 'data-locale',
     options: [
       { value: 'auto', label: SynapseI18n.t('跟随浏览器') },

@@ -92,6 +92,7 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
 .settings-row strong { display: block; font-weight: 550; }
 .settings-row small, .settings-phrases > p, .settings-about p, .settings-foot > span { display: block; margin: 5px 0 0; color: #7c8798; font-size: 12px; line-height: 1.5; }
 .settings-row .synapse-select { width: 108px; flex: none; }
+.settings-row-language .synapse-select { width: 140px; }
 .settings-phrases, .settings-about { padding-top: 16px; }
 .settings-dialog h3 { margin: 0; font-size: 13px; font-weight: 550; }
 .settings-dialog .draft-quick-editor { margin-top: 10px; }
