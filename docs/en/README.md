@@ -20,7 +20,7 @@ DSH installs plugins per profile. Each profile keeps its own plugin list and `no
 | `dsh web` on the command line (if you keep that profile) | `web` |
 
 - Installing from the app's plugin page already targets the profile the app uses, so you do not pick one there.
-- **Quick self-check: if the "会话地图 / Session map" switch never appears, the plugin went into the other profile** — install again with the other `--profile`.
+- **Quick self-check: if the "会话地图 / Session Map" switch never appears, the plugin went into the other profile** — install again with the other `--profile`.
 - A desktop install takes effect after **restarting the app**; a command-line install takes effect after restarting `dsh web` and refreshing the page.
 
 ## Installation
@@ -140,7 +140,17 @@ The wheel pans by default; Shift + wheel pans horizontally, and Ctrl (⌘ on Mac
 | Esc | Cancel a gesture or animation, close menus or dialogs, blur an editor, then close the reading panel |
 | Ctrl / ⌘ + Enter | Send; Enter inserts a newline by default |
 
-Settings at the bottom of the sidebar provide wheel behavior, zoom speed, send shortcuts, reading size, themes, and editable follow-up phrases. Preferences are saved locally. Themes include follow DSH, light, dark, pastel green, pink, and blue.
+Settings at the bottom of the sidebar provide interface language, wheel behavior, zoom speed, send shortcuts, reading size, themes, and editable follow-up phrases. Preferences are saved locally. Themes include follow DSH, light, dark, pastel green, pink, and blue.
+
+## Language
+
+Synapse's own interface is available in Simplified Chinese and English.
+
+- **Follow browser (default).** Synapse follows your browser's language preferences. An English preference shows English; Chinese preferences and unsupported or missing preferences show Simplified Chinese.
+- **Manual override.** Open Settings from the bottom of the Synapse sidebar and choose an **Interface language**: **Follow browser**, **简体中文**, or **English**. The change takes effect immediately without reloading the page. When browser storage is available, the **Dialogue / Session Map** switch labels that Synapse adds to the DSH top bar update with it as well. Choosing **Follow browser** removes the override and follows the browser again. **Restore defaults** does not reset the interface language.
+- **Local persistence.** A manual choice is stored only in this browser's local storage under `dsh-synapse:locale:v1` and reused on later visits. If local storage is unavailable, the Synapse interface still switches for the current page, but the choice is not saved and the host-page switch labels cannot sync live.
+- **API and server messages.** Synapse sends the selected interface language with its own API requests, so server messages and errors follow it. Direct API requests negotiate from the `Accept-Language` header; both use the same supported languages and fall back to Simplified Chinese.
+- **Conversation content is never translated.** User messages, assistant replies, tool output, and other content read from DSH session logs stay exactly as written. The language setting does not translate DSH's own interface outside Synapse. Synapse-generated fallback titles, error placeholders, and truncation markers already persisted as workspace or message data are also left as stored.
 
 ## Recent changes
 
@@ -259,7 +269,7 @@ Does not invalidate. The plugin never changes request headers, system prompts, o
 
 ## Known limitations
 
-- Both the `desktop` (desktop app) and `web` (`dsh web`) profiles are supported; any other profile has to add the package to its own bundle list. Installing into the wrong profile does not error — the Session map switch simply never appears.
+- Both the `desktop` (desktop app) and `web` (`dsh web`) profiles are supported; any other profile has to add the package to its own bundle list. Installing into the wrong profile does not error — the Session Map switch simply never appears.
 - Two DSH Web instances sharing one profile write the same `workspaces.json`. A cross-process write lock and external-modification warnings exist, but last-writer-wins replacement remains possible; run one instance.
 - During v3 migration, legacy tool cards pair each call with the next result by order. Live events pair by `callId`.
 

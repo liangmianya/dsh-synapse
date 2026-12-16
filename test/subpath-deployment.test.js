@@ -3,9 +3,10 @@ import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import test from 'node:test'
 import vm from 'node:vm'
+import { installI18n } from './helpers/i18n-vm.js'
 
 const sources = Object.fromEntries(await Promise.all(
-  ['index.js', 'client.js', 'app.js', 'browser-cache.js', 'styles.css', 'deepseek-mark.svg']
+  ['index.js', 'client.js', 'app.js', 'browser-cache.js', 'i18n.js', 'styles.css', 'deepseek-mark.svg']
     .map(async name => [name, await readFile(new URL(`../${name}`, import.meta.url), 'utf8')]),
 ))
 const between = (source, start, end) => {
@@ -93,6 +94,7 @@ for (const prefix of ['/', '/dsh/', '/tools/dsh/']) {
     assert.equal(syncUrl.pathname, `${prefix}synapse/api/sessions/sync`)
     assert.equal((await fetch(syncUrl, { method: 'POST' })).status, 200)
     const context = vm.createContext({ URL, fetch, document: { baseURI: mapBase.href } })
+    installI18n(context)
     vm.runInContext(`${apiSource}\nglobalThis.mapApi = api`, context)
     for (const [path, options] of [
       ['/synapse/api/workspaces', {}],

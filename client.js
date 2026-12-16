@@ -7,6 +7,102 @@ window.__ModuleLoader__.load({
     const SESSION_SOURCE = 'synapse'
     // Shown when a Session is gone or no longer reachable from this browser.
     const NO_SESSION = '关联的 DSH 会话已不可用'
+
+    // --- host-page locale --------------------------------------------------
+    // The DSH host page does not load the map iframe's i18n.js runtime, so the
+    // pill and bridge notifications carry a tiny self-contained copy of the same
+    // precedence rules: explicit localStorage override > navigator languages >
+    // zh-CN. Lookups stay synchronous and re-read storage on every call, so a
+    // locale change inside the iframe reaches the host pill through a
+    // same-origin `storage` event without reloading the host page. Nothing here
+    // assumes navigator or localStorage exist: bare test contexts fall back to
+    // zh-CN without throwing.
+    const LOCALE_STORAGE_KEY = 'dsh-synapse:locale:v1'
+    // Keep these values aligned with the shared catalog's translator memory for
+    // the bridge keys (Dialogue, Session Map, View switcher, punctuation, and
+    // the {error} placeholder of the archive failure message).
+    const EN_CATALOG = Object.freeze({
+      'DSH 分支': 'DSH branch',
+      '新会话': 'New session',
+      '视图切换': 'View switcher',
+      '拖动位置': 'Drag to move',
+      '拖动位置（双击复位，方向键微调）': 'Drag to move (double-click to reset, arrow keys to nudge)',
+      '对话': 'Dialogue',
+      '会话地图': 'Session Map',
+      '关联的 DSH 会话已不可用': 'The linked DSH session is no longer available.',
+      '未分组': 'Ungrouped',
+      'DSH 未接受这条消息': 'DSH did not accept this message.',
+      '单条会话信息过大': "A session's metadata is too large to sync.",
+      '会话同步失败（HTTP {status}）': 'Session sync failed (HTTP {status})',
+      '会话同步已中断': 'Session sync was interrupted.',
+      '当前 DSH 版本不支持归档接口': 'This version of DSH does not support archiving.',
+      'DSH 归档失败：{error}': 'Failed to archive in DSH: {error}',
+      'DSH 分支创建失败，请确认源会话已经完成当前轮次': 'Could not create a DSH branch. Make sure the source session has finished its current turn.',
+      '消息不能为空': 'Message cannot be empty.',
+      'DSH 消息发送失败': 'DSH could not send the message.',
+      'DSH 会话创建失败，请先在 DSH 选择工作目录': 'Could not create a DSH session. Select a working directory in DSH first.',
+    })
+    function normalizeLocale(value) {
+      if (typeof value !== 'string') return null
+      const tag = value.trim().toLowerCase().replace(/_/g, '-')
+      if (/^en(?:-[a-z0-9]{1,8})*$/.test(tag)) return 'en'
+      if (/^zh(?:-[a-z0-9]{1,8})*$/.test(tag)) return 'zh-CN'
+      return null
+    }
+    function browserLanguages() {
+      try {
+        if (typeof window === 'undefined' || window === null) return []
+        const navigator = window.navigator
+        if (navigator === null || typeof navigator !== 'object') return []
+        const languages = Array.isArray(navigator.languages)
+          ? navigator.languages.filter(tag => typeof tag === 'string' && tag.trim() !== '')
+          : []
+        if (languages.length > 0) return languages
+        return typeof navigator.language === 'string' && navigator.language.trim() !== '' ? [navigator.language] : []
+      } catch {
+        return []
+      }
+    }
+    function storedLocaleOverride() {
+      try {
+        if (typeof window === 'undefined' || window === null) return null
+        const store = window.localStorage
+        if (store === null || store === undefined || typeof store.getItem !== 'function') return null
+        return normalizeLocale(store.getItem(LOCALE_STORAGE_KEY))
+      } catch {
+        return null
+      }
+    }
+    function currentLocale() {
+      const explicit = storedLocaleOverride()
+      if (explicit !== null) return explicit
+      for (const tag of browserLanguages()) {
+        const locale = normalizeLocale(tag)
+        if (locale !== null) return locale
+      }
+      return 'zh-CN'
+    }
+    function interpolateLocale(template, params) {
+      if (typeof template !== 'string') return ''
+      if (params === null || params === undefined || typeof params !== 'object') return template
+      return template.replace(/\{([A-Za-z0-9_.-]+)\}/g, (match, name) => {
+        if (!Object.hasOwn(params, name)) return match
+        const value = params[name]
+        return value === undefined || value === null ? match : String(value)
+      })
+    }
+    function t(source, params) {
+      if (typeof source !== 'string') return ''
+      const template = currentLocale() === 'en' && Object.hasOwn(EN_CATALOG, source) && EN_CATALOG[source] !== ''
+        ? EN_CATALOG[source]
+        : source
+      return interpolateLocale(template, params)
+    }
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, character => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      }[character]))
+    }
     const currentSession = ctx => {
       const snapshot = ctx.sessions.list.getSnapshot()
       // 0.1.7 removed `list.current`: the Main view's own reference count is the
@@ -28,7 +124,7 @@ window.__ModuleLoader__.load({
       const accounted = new Set(snapshot.items.flatMap(workspace => workspace.sessionIds))
       return [
         ...snapshot.items.map(workspace => ({ id: workspace.workspaceId, title: workspace.title, path: workspace.path, sessionIds: workspace.sessionIds })),
-        { id: 'dsh-ungrouped', title: '未分组', path: null, sessionIds: sessions.ids.filter(id => !accounted.has(id)) },
+        { id: 'dsh-ungrouped', title: t('未分组'), path: null, sessionIds: sessions.ids.filter(id => !accounted.has(id)) },
       ]
     }
     // DSH owns which Sessions are archived. The map mirrors that set so an
@@ -75,6 +171,11 @@ window.__ModuleLoader__.load({
       try { storage.removeItem(SWITCH_POSITION_KEY) } catch { /* private mode */ }
     }
 
+    /** localStorage access can throw SecurityError when storage is blocked. */
+    function switchStorage() {
+      try { return window.localStorage ?? null } catch { return null }
+    }
+
     module.exports.inject = ['sessions', 'workspaces', 'uiWorkspace', 'uiConversation', 'layout']
     module.exports.apply = ctx => {
       const prompt = async (sessionId, text) => {
@@ -86,11 +187,11 @@ window.__ModuleLoader__.load({
           await reference.ready
         } catch {
           reference?.release()
-          throw new Error(NO_SESSION)
+          throw new Error(t(NO_SESSION))
         }
         try {
           const result = await reference.binding.session.prompt([{ type: 'text', text }], 'queue')
-          if (!result.ok) throw new Error(result.error?.message ?? 'DSH 未接受这条消息')
+          if (!result.ok) throw new Error(result.error?.message ?? t('DSH 未接受这条消息'))
         } finally {
           reference.release()
         }
@@ -117,7 +218,15 @@ window.__ModuleLoader__.load({
       document.head.append(style)
       const host = document.createElement('div')
       host.className = 'dsh-synapse-host'
-      host.innerHTML = '<div class="dsh-synapse-switch" role="group" aria-label="视图切换"><span class="dsh-synapse-grip" role="button" tabindex="0" aria-label="拖动位置" title="拖动位置（双击复位，方向键微调）"><svg aria-hidden="true" viewBox="0 0 8 14"><circle cx="2" cy="2" r="1.3"/><circle cx="6" cy="2" r="1.3"/><circle cx="2" cy="7" r="1.3"/><circle cx="6" cy="7" r="1.3"/><circle cx="2" cy="12" r="1.3"/><circle cx="6" cy="12" r="1.3"/></svg></span><button type="button" data-view="dialog" class="active" aria-pressed="true">对话</button><button type="button" data-view="map" aria-pressed="false">会话地图</button></div><section class="dsh-synapse-overlay" hidden><iframe title="会话地图" src="synapse/"></iframe></section>'
+      const switchLabels = () => ({
+        group: t('视图切换'),
+        drag: t('拖动位置'),
+        dragHint: t('拖动位置（双击复位，方向键微调）'),
+        dialog: t('对话'),
+        map: t('会话地图'),
+      })
+      const labels = switchLabels()
+      host.innerHTML = `<div class="dsh-synapse-switch" role="group" aria-label="${escapeHtml(labels.group)}"><span class="dsh-synapse-grip" role="button" tabindex="0" aria-label="${escapeHtml(labels.drag)}" title="${escapeHtml(labels.dragHint)}"><svg aria-hidden="true" viewBox="0 0 8 14"><circle cx="2" cy="2" r="1.3"/><circle cx="6" cy="2" r="1.3"/><circle cx="2" cy="7" r="1.3"/><circle cx="6" cy="7" r="1.3"/><circle cx="2" cy="12" r="1.3"/><circle cx="6" cy="12" r="1.3"/></svg></span><button type="button" data-view="dialog" class="active" aria-pressed="true">${escapeHtml(labels.dialog)}</button><button type="button" data-view="map" aria-pressed="false">${escapeHtml(labels.map)}</button></div><section class="dsh-synapse-overlay" hidden><iframe title="${escapeHtml(labels.map)}" src="synapse/"></iframe></section>`
       document.body.append(host)
       const switchEl = host.querySelector('.dsh-synapse-switch')
       // Two live instances (a bundle loaded twice, or a sibling that outlived a
@@ -144,6 +253,28 @@ window.__ModuleLoader__.load({
       const overlay = host.querySelector('.dsh-synapse-overlay')
       const frame = host.querySelector('iframe')
       const grip = host.querySelector('.dsh-synapse-grip')
+      // Re-read the locale and refresh every localized host-page surface. Running
+      // on mount keeps the markup above in one place; running again from the
+      // storage listener lets an iframe override change the pill live.
+      const updateLocaleLabels = () => {
+        const next = switchLabels()
+        switchEl.setAttribute('aria-label', next.group)
+        grip.setAttribute('aria-label', next.drag)
+        grip.setAttribute('title', next.dragHint)
+        dialogButton.textContent = next.dialog
+        mapButton.textContent = next.map
+        frame.setAttribute('title', next.map)
+      }
+      updateLocaleLabels()
+      const onLocaleStorage = event => {
+        // `key === null` is localStorage.clear(); a missing key only appears in
+        // hand-built events. Anything else is a different setting's write.
+        if (event !== null && typeof event === 'object' && event.key !== null && event.key !== undefined && event.key !== LOCALE_STORAGE_KEY) return
+        updateLocaleLabels()
+        // The ungrouped section title travels inside the posted workspace
+        // snapshot, so republish it while the map is open to follow the switch.
+        if (!overlay.hidden) send('synapse:workspaces', { workspaces: workspaceSnapshot(ctx), archivedSessionIds: archivedSessionIds(ctx) })
+      }
 
       // --- dragging the pill -------------------------------------------------
       // A stored position switches the pill from its CSS seat (centred, under the
@@ -162,7 +293,7 @@ window.__ModuleLoader__.load({
         switchEl.style.top = `${position.top}px`
         switchEl.style.transform = 'none'
       }
-      const storedSwitchPosition = readSwitchPosition(window.localStorage)
+      const storedSwitchPosition = readSwitchPosition(switchStorage())
       if (storedSwitchPosition !== null) {
         applySwitchPosition(clampSwitchPosition(storedSwitchPosition, viewportSize(), switchSize()))
       }
@@ -173,7 +304,7 @@ window.__ModuleLoader__.load({
         switchDrag = null
         switchEl.classList.remove('is-dragging')
         try { grip.releasePointerCapture(event.pointerId) } catch { /* already released */ }
-        if (drag.moved && drag.position !== null) writeSwitchPosition(window.localStorage, drag.position)
+        if (drag.moved && drag.position !== null) writeSwitchPosition(switchStorage(), drag.position)
       }
       grip.addEventListener('pointerdown', event => {
         if (event.button !== 0) return
@@ -196,7 +327,7 @@ window.__ModuleLoader__.load({
       grip.addEventListener('pointercancel', finishSwitchDrag)
       // Double-click resets the pill to its shipped seat.
       grip.addEventListener('dblclick', () => {
-        clearSwitchPosition(window.localStorage)
+        clearSwitchPosition(switchStorage())
         applySwitchPosition(null)
       })
       // Keyboard path: arrows nudge, so the control is usable without a pointer.
@@ -207,10 +338,10 @@ window.__ModuleLoader__.load({
         const rect = switchEl.getBoundingClientRect()
         const position = clampSwitchPosition({ left: rect.left + step[0], top: rect.top + step[1] }, viewportSize(), switchSize())
         applySwitchPosition(position)
-        writeSwitchPosition(window.localStorage, position)
+        writeSwitchPosition(switchStorage(), position)
       })
       const keepSwitchInView = () => {
-        const stored = readSwitchPosition(window.localStorage)
+        const stored = readSwitchPosition(switchStorage())
         if (stored !== null) applySwitchPosition(clampSwitchPosition(stored, viewportSize(), switchSize()))
       }
       window.addEventListener('resize', keepSwitchInView)
@@ -512,7 +643,13 @@ window.__ModuleLoader__.load({
         const append = (value, removal) => {
           const encoded = removal ? JSON.stringify(value) : value[1]
           const size = encoder.encode(encoded).length
-          if (envelopeBytes + size > SYNC_BATCH_BYTES) throw new Error('单条会话信息过大')
+          if (envelopeBytes + size > SYNC_BATCH_BYTES) {
+            // Stable machine marker: retry logic must never depend on the
+            // displayed (and localized) message text.
+            const error = new Error(t('单条会话信息过大'))
+            error.code = 'SYNAPSE_ROW_TOO_LARGE'
+            throw error
+          }
           const list = removal ? removedSessionIds : sessions
           const comma = list.length === 0 ? 0 : 1
           if (bytes + comma + size > SYNC_BATCH_BYTES) flush()
@@ -561,11 +698,11 @@ window.__ModuleLoader__.load({
               // Consume success AND error bodies before reusing the connection.
               await response.text()
               if (!response.ok) {
-                const error = new Error(`会话同步失败（HTTP ${response.status}）`)
+                const error = new Error(t('会话同步失败（HTTP {status}）', { status: response.status }))
                 error.retryable = response.status === 408 || response.status === 429 || response.status >= 500
                 throw error
               }
-              if (disposed || controller.signal.aborted) throw new Error('会话同步已中断')
+              if (disposed || controller.signal.aborted) throw new Error(t('会话同步已中断'))
               for (const [id, metadata] of batch.sessions) {
                 acknowledgedSessions.set(id, metadata)
                 uncertainSessions.delete(id)
@@ -586,7 +723,7 @@ window.__ModuleLoader__.load({
           failure = error
           // Oversized local metadata and stable 4xx failures need a changed
           // catalog or an explicit reopen, rather than an endless request loop.
-          retry = error.retryable !== false && error.message !== '单条会话信息过大'
+          retry = error.retryable !== false && error.code !== 'SYNAPSE_ROW_TOO_LARGE'
           if (!retry) blockedSnapshot = snapshot
         } finally {
           syncInFlight = false
@@ -690,7 +827,7 @@ window.__ModuleLoader__.load({
         if (event.data.type === 'synapse:open-session') {
           // 0.1.7 moved navigation out of the Session Controller: selecting a
           // Session and showing its Conversation is one Workspace UI action.
-          try { ctx.uiWorkspace.openSession(event.data.sessionId); close() } catch { send('synapse:bridge-error', { message: NO_SESSION }) }
+          try { ctx.uiWorkspace.openSession(event.data.sessionId); close() } catch { send('synapse:bridge-error', { message: t(NO_SESSION) }) }
           // Best-effort anchor to the requested turn: chat nodes expose their
           // source event seq (anchorSeq) and render with data-chat-anchor-key,
           // so resolve seq -> node key -> scroll once the view materializes.
@@ -743,7 +880,7 @@ window.__ModuleLoader__.load({
           // Bidirectional current-session sync: switch DSH's current session
           // without closing the map; the sessions-list subscription re-sends
           // synapse:current-session so the map follows the new highlight.
-          try { ctx.uiWorkspace.openSession(event.data.sessionId) } catch { send('synapse:bridge-error', { message: NO_SESSION }) }
+          try { ctx.uiWorkspace.openSession(event.data.sessionId) } catch { send('synapse:bridge-error', { message: t(NO_SESSION) }) }
           return
         }
         if (event.data.type === 'synapse:archive-session') {
@@ -754,7 +891,7 @@ window.__ModuleLoader__.load({
           const requestId = event.data.requestId
           if (typeof sessionId !== 'string' || sessionId === '') return
           if (typeof ctx.workspaces.archiveSession !== 'function') {
-            return send('synapse:bridge-error', { requestId, message: '当前 DSH 版本不支持归档接口' })
+            return send('synapse:bridge-error', { requestId, message: t('当前 DSH 版本不支持归档接口') })
           }
           Promise.resolve()
             .then(() => ctx.workspaces.archiveSession(sessionId))
@@ -763,7 +900,7 @@ window.__ModuleLoader__.load({
               send('synapse:workspaces', { workspaces: workspaceSnapshot(ctx), archivedSessionIds: archivedSessionIds(ctx) })
             })
             .catch(error => {
-              send('synapse:bridge-error', { requestId, message: `DSH 归档失败：${error instanceof Error ? error.message : String(error)}` })
+              send('synapse:bridge-error', { requestId, message: t('DSH 归档失败：{error}', { error: error !== null && typeof error === 'object' && typeof error.message === 'string' ? error.message : String(error) }) })
             })
           return
         }
@@ -771,17 +908,17 @@ window.__ModuleLoader__.load({
           const atSeq = Number.isInteger(event.data.atSeq) ? event.data.atSeq : undefined
           ctx.sessions.fork({ sessionId: event.data.sessionId, atSeq, increaseTitle: true }).then(id => {
             const snapshot = ctx.sessions.list.getSnapshot()
-            send('synapse:forked-session', { requestId: event.data.requestId, session: { id, title: snapshot.byId[id]?.displayTitle ?? 'DSH 分支' } })
-          }).catch(() => { send('synapse:bridge-error', { message: 'DSH 分支创建失败，请确认源会话已经完成当前轮次' }) })
+            send('synapse:forked-session', { requestId: event.data.requestId, session: { id, title: snapshot.byId[id]?.displayTitle ?? t('DSH 分支') } })
+          }).catch(() => { send('synapse:bridge-error', { message: t('DSH 分支创建失败，请确认源会话已经完成当前轮次') }) })
           return
         }
         if (event.data.type === 'synapse:send-message') {
           const text = typeof event.data.text === 'string' ? event.data.text.trim() : ''
-          if (text === '') return send('synapse:bridge-error', { requestId: event.data.requestId, message: '消息不能为空' })
+          if (text === '') return send('synapse:bridge-error', { requestId: event.data.requestId, message: t('消息不能为空') })
           prompt(event.data.sessionId, text).then(() => {
             send('synapse:message-sent', { requestId: event.data.requestId, sessionId: event.data.sessionId })
           }).catch(error => {
-            send('synapse:bridge-error', { requestId: event.data.requestId, message: error instanceof Error ? error.message : 'DSH 消息发送失败' })
+            send('synapse:bridge-error', { requestId: event.data.requestId, message: error instanceof Error ? error.message : t('DSH 消息发送失败') })
           })
           return
         }
@@ -791,8 +928,8 @@ window.__ModuleLoader__.load({
           const create = workspaceId === undefined ? ctx.sessions.create(cwd === undefined ? {} : { cwd }) : ctx.sessions.create({ workspaceId })
           create.then(id => {
             const snapshot = ctx.sessions.list.getSnapshot()
-            send('synapse:created-session', { requestId: event.data.requestId, session: { id, title: snapshot.byId[id]?.displayTitle ?? '新会话', cwd: snapshot.byId[id]?.cwd ?? cwd ?? null } })
-          }).catch(() => { send('synapse:bridge-error', { requestId: event.data.requestId, message: 'DSH 会话创建失败，请先在 DSH 选择工作目录' }) })
+            send('synapse:created-session', { requestId: event.data.requestId, session: { id, title: snapshot.byId[id]?.displayTitle ?? t('新会话'), cwd: snapshot.byId[id]?.cwd ?? cwd ?? null } })
+          }).catch(() => { send('synapse:bridge-error', { requestId: event.data.requestId, message: t('DSH 会话创建失败，请先在 DSH 选择工作目录') }) })
         }
       }
       const onKeyDown = event => {
@@ -818,6 +955,7 @@ window.__ModuleLoader__.load({
       frame.addEventListener('load', onFrameLoad)
       window.addEventListener('message', onMessage)
       window.addEventListener('keydown', onKeyDown)
+      window.addEventListener('storage', onLocaleStorage)
       ctx.effect(() => () => {
         disposed = true
         window.clearTimeout(syncTimer)
@@ -828,6 +966,7 @@ window.__ModuleLoader__.load({
         frame.removeEventListener('load', onFrameLoad)
         window.removeEventListener('message', onMessage)
         window.removeEventListener('keydown', onKeyDown)
+        window.removeEventListener('storage', onLocaleStorage)
         window.removeEventListener('resize', keepSwitchInView)
         themeObserver?.disconnect()
         unsubscribeSessions()

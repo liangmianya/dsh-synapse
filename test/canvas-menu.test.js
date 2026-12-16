@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
+import { installI18n } from './helpers/i18n-vm.js'
 
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8')
 function snippet(from, to) {
@@ -80,6 +81,7 @@ function harness(kind = 'zoom') {
     render: () => calls.push(['render']),
     setError: error => { throw error },
   })
+  installI18n(context)
   vm.runInContext([
     snippet('function selectMenuPlacement(', 'function positionSelectMenu('),
     snippet('let activeCanvasMenu =', "document.addEventListener('click', event => {\n  const trigger = event.target instanceof Element ? event.target.closest('[data-canvas-menu]')"),
@@ -162,6 +164,7 @@ test('zoom label updates preserve the menu arrow and announce the new value', ()
   const context = vm.createContext({
     state: { zoom: 1.25 }, document: { querySelector: () => button },
   })
+  installI18n(context)
   vm.runInContext(snippet('function syncCanvasZoomLabel(', 'function zoomCanvas('), context)
   context.syncCanvasZoomLabel()
   assert.equal(label.textContent, '125%')

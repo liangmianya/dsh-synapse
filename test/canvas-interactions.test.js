@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
+import { installI18n } from './helpers/i18n-vm.js'
 
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8')
 const snippet = (from, to) => {
@@ -90,6 +91,7 @@ function harness() {
     focusActiveCard: options => actions.push(['focus', plain(options)]),
     openShortcutHelp: () => actions.push(['help']),
   })
+  installI18n(context)
   vm.runInContext([
     snippet('const DRAG_THRESHOLD =', 'function zoomCanvas('),
     snippet("app.addEventListener('pointerdown', event => {\n  const viewport = canvasViewport", "app.addEventListener('wheel', event =>"),
@@ -249,6 +251,7 @@ test('a draft already being sent cannot submit a second new session or fork', as
       state: { draft: { kind, text: '内容', sending: true } },
       render() { throw new Error('duplicate submission must not render or invoke RPC') },
     })
+    installI18n(context)
     vm.runInContext(snippet('async function submitDraft()', 'function threadsById()'), context)
     await context.submitDraft()
     assert.equal(context.state.draft.sending, true)

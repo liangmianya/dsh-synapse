@@ -36,7 +36,13 @@ corepack pnpm pack
 npm pack --dry-run --json
 ```
 
-The package has no generated build output. `build` runs `node --check` over `index.js`, `client.js`, and `app.js`.
+The package has no generated build output. `build` runs `node --check` over the runtime modules: `index.js`, `session-bodies.js`, `client.js`, `browser-cache.js`, `i18n.js`, `i18n.mjs`, and `app.js`.
+
+### Localization
+
+Interface copy lives in the shared `i18n.js` runtime. The Synapse page loads it as a classic script, and Node imports the same runtime through `i18n.mjs` (published as `dsh-synapse/i18n` and `dsh-synapse/i18n.mjs`). Simplified Chinese (`zh-CN`) is the source and default locale. Most entries are keyed by the Chinese source string and translated in `EN_CATALOG`; when identical Chinese copy needs different English wording, add a semantic key to `ZH_CN_CATALOG` and `EN_CATALOG` instead. Keep `{placeholder}` names identical across languages, and omit an entry or leave it empty to fall back to the Chinese source string.
+
+The DSH host page does not load `i18n.js`, so the host switch and bridge diagnostics in `client.js` keep a small self-contained copy of their strings and the locale precedence rules. Update those strings alongside the shared catalog when that copy changes. Conversation content is never part of a catalog. The i18n tests run with the full suite; run `node --test test/i18n.test.js` for the core runtime alone.
 
 ## GitHub Actions
 

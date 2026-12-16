@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
+import { installI18n } from './helpers/i18n-vm.js'
 
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8')
 const snippet = (from, to) => {
@@ -24,6 +25,7 @@ test('clamps the canvas zoom to a 20% floor and a 400% ceiling', () => {
     window: { requestAnimationFrame() {} },
     HTMLElement: class {},
   })
+  installI18n(context)
   vm.runInContext(snippet('function syncCanvasZoomLabel(', 'function zoomCanvasAtCenter('), context)
   const viewport = { getBoundingClientRect: () => ({ left: 0, top: 0 }), querySelector: () => null }
   for (const [requested, expected] of [[0.05, 0.2], [9, 4], [0.5, 0.5]]) {
@@ -65,6 +67,7 @@ function zoomHarness({ reducedMotion = false, zoomSpeed = 'standard', wheelBehav
     app: { addEventListener: (type, listener) => listeners.set(type, listener) },
     applyCanvasTransform() { writes++ }, syncCanvasViewport() {}, deferCanvasRefresh() {},
   })
+  installI18n(context)
   vm.runInContext([
     snippet('const ZOOM_SPEED_FACTORS =', 'function normalizePreferences('),
     snippet('function canvasViewport(', 'function setCanvasFocus('),
@@ -283,6 +286,7 @@ function cardHarness() {
     connectorPath: () => 'M 0 0 L 1 1',
     draftPlacement: () => null,
   })
+  installI18n(context)
   vm.runInContext(snippet('function canvasConnectors(', 'function draftActions('), context)
   return context
 }
@@ -343,6 +347,7 @@ function liveHarness() {
     window: { requestAnimationFrame(callback) { frames.push(callback); return frames.length } },
     syncCanvasViewport() { updates++ },
   })
+  installI18n(context)
   vm.runInContext(snippet('let liveCardFrame =', 'function scheduleLiveRender('), context)
   return { context, latest, frames, get updates() { return updates } }
 }

@@ -8,6 +8,7 @@ import test from 'node:test'
 import vm from 'node:vm'
 import { apply, WorkspaceStore } from '../index.js'
 import { bodiesFromEvents, LOG_LIMITS, SessionLogReader } from '../session-bodies.js'
+import { installI18n } from './helpers/i18n-vm.js'
 
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8')
 const cacheSource = await readFile(new URL('../browser-cache.js', import.meta.url), 'utf8')
@@ -72,6 +73,7 @@ function canvas() {
     historyBySession: new Map(), pendingReplies: new Map(), collapsedCardIds: new Set() }
   const context = vm.createContext({ state, CARD_WIDTH: 310, CARD_HEIGHT: 276, CARD_GAP_Y: 42,
     CAMERA_INSET_X: 56, CAMERA_INSET_Y: 56, hydratedMessage: (_thread, message) => message })
+  installI18n(context)
   vm.runInContext([
     cacheSource,
     snippet('function messagesFromEvents', 'async function loadThreadHistory'),

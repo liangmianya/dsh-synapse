@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
+import { installI18n } from './helpers/i18n-vm.js'
 
 async function loadMessagesFromEvents() {
   const source = await readFile(new URL('../app.js', import.meta.url), 'utf8')
@@ -9,6 +10,7 @@ async function loadMessagesFromEvents() {
   const end = source.indexOf('async function loadThreadHistory')
   const context = { globalThis: {} }
   vm.createContext(context)
+  installI18n(context)
   vm.runInContext(`${source.slice(start, end)};globalThis.messagesFromEvents = messagesFromEvents`, context)
   return context.globalThis.messagesFromEvents
 }

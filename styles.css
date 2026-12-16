@@ -14,7 +14,7 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
 .sidebar-brand-row { box-sizing: border-box; display: flex; align-items: center; gap: 8px; height: 60px; flex: none; margin-bottom: 8px; padding: 8px 0 8px 4px; overflow: hidden; }
 .brand { gap: 8px; min-width: 0; flex: 1; }
 .brand::before { width: 31px; height: 26px; flex: none; content: ''; background: center / contain no-repeat url('./deepseek-mark.svg'); }
-.brand::after { content: '非线性工作台'; flex: none; border-radius: 3px; background: #111827; padding: 2px 5px; color: #fff; font-size: 10px; font-weight: 400; line-height: 1; white-space: nowrap; }
+.brand::after { content: attr(data-tagline); flex: none; border-radius: 3px; background: #111827; padding: 2px 5px; color: #fff; font-size: 10px; font-weight: 400; line-height: 1; white-space: nowrap; }
 .brand-mark { display: none; }
 .brand strong { font-size: 20px; font-weight: 600; letter-spacing: 0; }
 .sidebar-toggle { display: inline-grid; width: 28px; height: 28px; min-height: 28px; flex: none; place-items: center; border: 0; border-radius: 50%; background: transparent; padding: 0; color: #6b7280; }
@@ -92,6 +92,7 @@ button.primary:hover { border-color: #000; background: #000; color: #fff; }
 .settings-row strong { display: block; font-weight: 550; }
 .settings-row small, .settings-phrases > p, .settings-about p, .settings-foot > span { display: block; margin: 5px 0 0; color: #7c8798; font-size: 12px; line-height: 1.5; }
 .settings-row .synapse-select { width: 108px; flex: none; }
+.settings-row-language .synapse-select { width: 140px; }
 .settings-phrases, .settings-about { padding-top: 16px; }
 .settings-dialog h3 { margin: 0; font-size: 13px; font-weight: 550; }
 .settings-dialog .draft-quick-editor { margin-top: 10px; }

@@ -3,6 +3,7 @@ import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { constants, createZstdDecompress, zstdDecompress, zstdDecompressSync } from 'node:zlib'
 import { promisify } from 'node:util'
+import { t } from './i18n.mjs'
 
 const KiB = 1024
 export const BODY_LIMITS = Object.freeze({
@@ -21,8 +22,20 @@ const jsonBytes = value => Buffer.byteLength(JSON.stringify(value), 'utf8')
 // must own a small backing allocation, even when it looks like a short preview.
 const ownString = value => Buffer.from(value, 'utf8').toString('utf8')
 
+// User-visible when the body API cannot return a closed session log. The
+// constructor message is always the zh-CN source (existing logs and direct
+// callers rely on it); HTTP callers use localizeMessage(locale) with the
+// request's negotiated locale instead of changing global runtime state.
+export const LOG_LIMIT_TEMPLATE = '会话日志超出读取上限（{kind}），请在 DSH 中查看全文'
 export class LogLimitError extends Error {
-  constructor(kind) { super(`会话日志超出读取上限（${kind}），请在 DSH 中查看全文`); this.name = 'LogLimitError' }
+  constructor(kind) {
+    super(t(LOG_LIMIT_TEMPLATE, { kind }, 'zh-CN'))
+    this.name = 'LogLimitError'
+    this.kind = kind
+  }
+  localizeMessage(locale) {
+    return t(LOG_LIMIT_TEMPLATE, { kind: t(this.kind, null, locale) }, locale)
+  }
 }
 
 /** Cap serialized UTF-8 too: control characters can cost six JSON bytes each. */
