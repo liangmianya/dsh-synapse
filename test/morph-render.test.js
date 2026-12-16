@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
+import { installI18n } from './helpers/i18n-vm.js'
 
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8')
 const start = source.indexOf('const MORPH_KEY_ATTRIBUTES =')
@@ -75,6 +76,7 @@ function harness() {
   const context = vm.createContext({
     Node: DomNode, Element: DomElement, HTMLInputElement: DomInput, HTMLTextAreaElement: DomTextArea,
   })
+  installI18n(context)
   vm.runInContext(source.slice(start, end), context)
   return context
 }

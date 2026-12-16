@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
 import test from 'node:test'
+import { installI18n } from './helpers/i18n-vm.js'
 
 async function loadRenderer() {
   const source = await readFile(new URL('../app.js', import.meta.url), 'utf8')
@@ -10,6 +11,7 @@ async function loadRenderer() {
   const renderer = source.slice(source.indexOf('function inlineMarkdown'), source.indexOf('function overlapsCard'))
   const context = { globalThis: {} }
   vm.createContext(context)
+  installI18n(context)
   vm.runInContext(`${helpers}\n${escape}\n${renderer};globalThis.renderMarkdown = renderMarkdown`, context)
   return context.globalThis.renderMarkdown
 }

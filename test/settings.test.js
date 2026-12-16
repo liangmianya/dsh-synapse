@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
+import { installI18n } from './helpers/i18n-vm.js'
 
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8')
 const snippet = (from, to) => {
@@ -37,6 +38,7 @@ function harness({ saved = null, storageDenied = false } = {}) {
     persistQuickPhrases() { storage.set('dsh-synapse:quick-phrases:v1', JSON.stringify(state.quickPhrases)) },
     window: { location: { origin: 'http://localhost' }, addEventListener: (type, listener) => listeners.set(type, listener) },
   })
+  installI18n(context)
   vm.runInContext([
     snippet('const PREFERENCES_KEY =', 'const DEFAULT_QUICK_PHRASES ='),
     snippet("window.addEventListener('message', event =>", "post('synapse:request-current')"),
@@ -141,6 +143,7 @@ test('editing first-run quick phrases never changes the defaults used by Restore
       state: {}, localStorage: { getItem: () => stored, setItem() {} },
       setError: message => errors.push(message), render() {},
     })
+    installI18n(context)
     vm.runInContext([
       snippet('const DEFAULT_QUICK_PHRASES =', 'const savedBranchAnchors ='),
       snippet('function persistQuickPhrases(', 'function rememberCardPosition('),

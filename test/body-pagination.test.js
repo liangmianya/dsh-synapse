@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
+import { installI18n } from './helpers/i18n-vm.js'
 
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8')
 const cacheSource = await readFile(new URL('../browser-cache.js', import.meta.url), 'utf8')
@@ -39,6 +40,7 @@ function harness(count = 95) {
     markdownCache: { clear() {} }, connectorPathsByCard: new Map(),
     visibleThreads: threads => threads,
   })
+  installI18n(context)
   vm.runInContext([
     cacheSource,
     snippet('const bodyCache =', 'function rememberBranchAnchor('),
@@ -159,6 +161,7 @@ test('folded tools do not read their payloads and inspector collection stops at 
     state: { expandedMessageIds: new Set() }, escapeHtml: value => value,
     processState: () => 'done', processSummary: () => '记录',
   })
+  installI18n(context)
   vm.runInContext([
     snippet('function processRecords(', 'function messagesForCard('),
     snippet('function inspectorProcessEntries(', 'function renderCardInspector('),

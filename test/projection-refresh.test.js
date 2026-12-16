@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
+import { installI18n } from './helpers/i18n-vm.js'
 
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8')
 const snippet = (from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)))
@@ -65,6 +66,7 @@ function harness() {
     pruneWorkspaceCaches() {},
     hydrateBodies: async () => {},
   })
+  installI18n(context)
   vm.runInContext([
     snippet('async function api(', 'function post('),
     snippet('function canReplaceView()', 'function openNewSession()'),
