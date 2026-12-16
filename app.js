@@ -2012,7 +2012,7 @@ function draftCard(cards) {
 }
 
 function selectionFollowupButton() {
-  return `<button class="selection-followup" type="button" data-action="follow-selection" hidden aria-label="${SynapseI18n.t('基于所选内容创建追问')}" title="${SynapseI18n.t('基于所选内容追问')}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3 3.5h10v6.25H7.2L4 12.5V9.75H3Z"/><path d="M8 4.9v3.4M6.3 6.6h3.4"/></svg><span>${SynapseI18n.t('追问')}</span></button>`
+  return `<button class="selection-followup" type="button" data-action="follow-selection" hidden aria-label="${SynapseI18n.t('基于所选内容创建追问')}" title="${SynapseI18n.t('基于所选内容追问')}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3 3.5h10v6.25H7.2L4 12.5V9.75H3Z"/><path d="M8 4.9v3.4M6.3 6.6h3.4"/></svg><span>${SynapseI18n.t('action.follow_up')}</span></button>`
 }
 
 let canvasGraphRevision = 0
