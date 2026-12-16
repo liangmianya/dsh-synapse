@@ -45,8 +45,8 @@ window.__ModuleLoader__.load({
     function normalizeLocale(value) {
       if (typeof value !== 'string') return null
       const tag = value.trim().toLowerCase().replace(/_/g, '-')
-      if (tag === 'en' || tag.startsWith('en-')) return 'en'
-      if (tag === 'zh' || tag.startsWith('zh-')) return 'zh-CN'
+      if (/^en(?:-[a-z0-9]{1,8})*$/.test(tag)) return 'en'
+      if (/^zh(?:-[a-z0-9]{1,8})*$/.test(tag)) return 'zh-CN'
       return null
     }
     function browserLanguages() {
