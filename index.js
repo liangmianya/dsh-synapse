@@ -4,6 +4,7 @@ import { constants as fsConstants } from 'node:fs'
 import { dirname, join } from 'node:path'
 import packageMetadata from './package.json' with { type: 'json' }
 import { BODY_LIMITS, LogLimitError, SessionLogReader, bodiesFromEvents, bodyPage, bodySelection, previewBody } from './session-bodies.js'
+import { fromAcceptLanguage, normalizeLocale, t } from './i18n.mjs'
 export { SessionLogReader, bodiesFromEvents, decodeSessionLog } from './session-bodies.js'
 
 export const name = 'synapse'
@@ -776,8 +777,18 @@ export class WorkspaceStore {
   }
 }
 
-class InputError extends Error {}
-class NotFoundError extends Error {}
+// Request-level errors carry their zh-CN source template and interpolation
+// params so the HTTP boundary can resolve them with the request's negotiated
+// locale. `.message` stays the zh-CN source for direct store callers and tests.
+class LocalizedRequestError extends Error {
+  constructor(template, params) {
+    super(t(template, params, 'zh-CN'))
+    this.i18nKey = template
+    this.i18nParams = params
+  }
+}
+class InputError extends LocalizedRequestError {}
+class NotFoundError extends LocalizedRequestError {}
 
 function normalizeState(value) {
   let migrated = false
@@ -940,10 +951,10 @@ function positionOf(value) {
 }
 
 function requiredText(value, maxLength, field) {
-  if (typeof value !== 'string') throw new InputError(`${field} 必须是文本`)
+  if (typeof value !== 'string') throw new InputError('{field} 必须是文本', { field })
   const text = value.trim()
-  if (text.length === 0) throw new InputError(`${field} 不能为空`)
-  if (text.length > maxLength) throw new InputError(`${field} 超过长度限制`)
+  if (text.length === 0) throw new InputError('{field} 不能为空', { field })
+  if (text.length > maxLength) throw new InputError('{field} 超过长度限制', { field })
   return text
 }
 
@@ -1200,7 +1211,7 @@ export function apply(ctx, config) {
   }
   // Both the canvas and detail view select a bounded page. Closed sessions
   // retain only that page's messages and tools, never the whole decoded log.
-  const threadBodies = async (threadId, { seqs, cursor, limit }) => {
+  const threadBodies = async (threadId, { seqs, cursor, limit }, locale) => {
     const located = await store.readThread(threadId)
     if (located === null) throw new NotFoundError('会话不存在')
     const { thread } = located
@@ -1219,7 +1230,7 @@ export function apply(ctx, config) {
         events = session !== undefined ? session.snapshotEvents() : await sessionLog.events(thread.dshSessionId, bodySelection(selected))
       } catch (error) {
         if (!(error instanceof LogLimitError)) throw error
-        warning = error.message
+        warning = error.localizeMessage(locale)
         for (const message of selected) payloads[String(message.sourceSeq)] = previewBody(message, 'limit')
       }
       if (events) payloads = bodiesFromEvents({ messages: selected }, events, null)
@@ -1236,9 +1247,15 @@ export function apply(ctx, config) {
   // fence's DNS-rebinding defense).
   const trustedHosts = new Set(['localhost', '127.0.0.1', ...[...(config?.trustedHosts ?? [])].map(host => String(host).trim().toLowerCase()).filter(Boolean)])
   const api = async (req, res) => {
+    // Resolve the locale per request; never touch the process-wide override.
+    // An explicit Synapse locale header (the Settings override sent by app.js)
+    // wins over browser content negotiation; an unknown value is ignored so the
+    // request still falls back to Accept-Language and then zh-CN.
+    const requestedLocale = normalizeLocale(req.headers?.['x-synapse-locale'])
+    const locale = requestedLocale ?? fromAcceptLanguage(req.headers?.['accept-language'])
     try {
       const hostname = (typeof req.headers.host === 'string' ? req.headers.host : '').replace(/:\d+$/, '').toLowerCase()
-      if (!trustedHosts.has(hostname)) return sendJson(res, 403, { error: '不被信任的 Host' })
+      if (!trustedHosts.has(hostname)) return sendJson(res, 403, { error: t('不被信任的 Host', null, locale) })
       const path = new URL(req.url ?? '/', 'http://dsh.local').pathname
       if (path === '/synapse/api/info' && req.method === 'GET') return sendJson(res, 200, PLUGIN_INFO)
       if (path === '/synapse/api/reset' && req.method === 'POST') return sendJson(res, 200, await store.clearLegacy(ctx.sessions.list()))
@@ -1263,7 +1280,7 @@ export function apply(ctx, config) {
         const integer = (name, fallback, maximum) => {
           const raw = params.get(name)
           if (raw === null) return fallback
-          if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) > maximum) throw new InputError(`${name} 超出范围`)
+          if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) > maximum) throw new InputError('{name} 超出范围', { name })
           return Number(raw)
         }
         const raw = params.get('seqs')
@@ -1277,12 +1294,12 @@ export function apply(ctx, config) {
         const cursor = integer('cursor', 0, Number.MAX_SAFE_INTEGER)
         const limit = integer('limit', BODY_LIMITS.pageMessages, BODY_LIMITS.pageMessages)
         if (limit === 0) throw new InputError('limit 必须大于 0')
-        return sendJson(res, 200, await threadBodies(full[1], { seqs, cursor, limit }))
+        return sendJson(res, 200, await threadBodies(full[1], { seqs, cursor, limit }, locale))
       }
       const thread = /^\/synapse\/api\/threads\/([0-9a-f-]+)$/i.exec(path)
       if (thread !== null && req.method === 'PATCH') return sendJson(res, 200, { thread: await store.updateThread(thread[1], await readJson(req)) })
       if (thread !== null && req.method === 'DELETE') return sendJson(res, 200, await store.removeThread(thread[1]))
-      return sendJson(res, 404, { error: '接口不存在' })
+      return sendJson(res, 404, { error: t('接口不存在', null, locale) })
     } catch (error) {
       if (req.aborted || res.destroyed) return
       if (error.closeConnection) {
@@ -1290,14 +1307,14 @@ export function apply(ctx, config) {
         res.setHeader('connection', 'close')
         res.once('finish', () => req.destroy())
       }
-      if (error instanceof InputError) return sendJson(res, 400, { error: error.message })
-      if (error instanceof NotFoundError) return sendJson(res, 404, { error: error.message })
+      if (error instanceof InputError) return sendJson(res, 400, { error: t(error.i18nKey ?? error.message, error.i18nParams, locale) })
+      if (error instanceof NotFoundError) return sendJson(res, 404, { error: t(error.i18nKey ?? error.message, error.i18nParams, locale) })
       ctx.logger.error(error instanceof Error ? error : new Error(String(error)))
       // A store that cannot read its file carries the only actionable detail —
       // the path. Passing it through beats a generic banner the user cannot act
       // on, and it is the one failure the canvas must never paper over.
       const unreadable = error instanceof Error && error.message.startsWith('synapse: cannot read')
-      return sendJson(res, 500, { error: unreadable ? error.message : 'Synapse 数据暂时不可用' })
+      return sendJson(res, 500, { error: unreadable ? error.message : t('Synapse 数据暂时不可用', null, locale) })
     }
   }
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/synapse', handler: (_req, res) => { res.writeHead(302, { location: './synapse/' }); res.end() } }), 'synapse: redirect')
