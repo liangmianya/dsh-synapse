@@ -674,6 +674,7 @@ async function submitDraft() {
   draft.sending = true
   state.error = ''
   render()
+  let branchSessionId = null
   try {
     if (draft.kind === 'new') {
       const session = await dshRpc('synapse:create-session', { workspaceId: state.selectedDshWorkspaceId, cwd: state.currentDsh?.cwd })
@@ -698,7 +699,8 @@ async function submitDraft() {
     if (state.workspace !== null && !state.workspace.threads.some(thread => thread.id === result.thread.id || thread.dshSessionId === result.thread.dshSessionId)) state.workspace.threads.push(result.thread)
     state.activeId = result.thread.id
     state.draft = null
-    state.pendingReplies.set(result.thread.dshSessionId, { text, at: Date.now() })
+    branchSessionId = result.thread.dshSessionId
+    state.pendingReplies.set(branchSessionId, { text, at: Date.now() })
     invalidateCanvasGraph()
     render()
     await dshRpc('synapse:send-message', { sessionId: result.thread.dshSessionId, text })
@@ -706,7 +708,8 @@ async function submitDraft() {
     await refreshProjection()
   } catch (error) {
     if (draft.kind === 'branch') {
-      state.pendingReplies.delete(state.workspace?.threads.find(thread => thread.id === state.activeId)?.dshSessionId)
+      // Only clear a pending reply that this branch actually registered.
+      if (branchSessionId !== null) state.pendingReplies.delete(branchSessionId)
       invalidateCanvasGraph()
       if (state.draft !== null) state.draft = { ...draft, sending: false }
     } else {
@@ -770,11 +773,17 @@ function questionFor(thread) { return latestMessage(thread, 'user')?.text ?? thr
 function answerFor(thread) { return latestMessage(thread, 'assistant') ?? null }
 
 function inlineMarkdown(text) {
-  return escapeHtml(text)
-    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+  const escaped = escapeHtml(text)
+  const codes = []
+  // Shield inline code spans before emphasis rules so `*` / `~~` inside code stay literal.
+  let token = '\uE000'
+  while (escaped.includes(token)) token += '\uE000'
+  return escaped
+    .replace(/`([^`\n]+)`/g, (_match, code) => `${token}${codes.push(code) - 1}${token}`)
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/~~([^~]+)~~/g, '<s>$1</s>')
     .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>')
+    .replaceAll(new RegExp(`${token}(\\d+)${token}`, 'g'), (_match, index) => `<code>${codes[Number(index)]}</code>`)
 }
 
 const tableCells = line => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim())
@@ -1120,7 +1129,10 @@ function conversationCards(threads) {
       const inheritedTurn = Number.isSafeInteger(seedLength)
         ? parentCards?.filter(candidate => Number.isInteger(candidate.sourceSeq) && candidate.sourceSeq < seedLength).at(-1)
         : undefined
-      card.parentId = state.branchAnchors.get(card.dshThreadId) ?? inheritedTurn?.id ?? null
+      // Persisted anchors are keyed by DSH session id; keep the thread id fallback.
+      const anchor = (typeof sourceThread?.dshSessionId === 'string' ? state.branchAnchors.get(sourceThread.dshSessionId) : undefined)
+        ?? state.branchAnchors.get(card.dshThreadId)
+      card.parentId = anchor ?? inheritedTurn?.id ?? null
     }
   }
   return layoutConversationGraph(cards, threads)
@@ -2575,7 +2587,20 @@ function hydrateBodies() {
   }
   // An inspector wins admission when an unusually large canvas viewport
   // contains more than the bounded wanted-message set.
-  if (state.mode === 'canvas' && state.inspectorCardId !== null) addCard(canvasGraphCache?.allById.get(state.inspectorCardId), 0)
+  if (state.mode === 'canvas' && state.inspectorCardId !== null) {
+    const inspectorCard = canvasGraphCache?.allById.get(state.inspectorCardId)
+    addCard(inspectorCard, 0)
+    // Also hydrate intermediate tool steps shown by the inspector (capped at 12 entries).
+    if (inspectorCard !== undefined) {
+      let processCount = 0
+      for (const message of inspectorCard.turnMessages ?? []) {
+        if (Array.isArray(message.process) && message.process.length > 0 && processCount < 12) {
+          add(inspectorCard.dshThreadId, message, 0)
+          processCount += message.process.length
+        }
+      }
+    }
+  }
   if (state.mode === 'thread' && state.activeId !== null) {
     const thread = currentThread()
     if (thread !== null) {
@@ -2598,7 +2623,7 @@ function refreshLoadedBodies(entries = []) {
     const id = canvasGraphCache?.byMessage.get(`${entry.threadId}:${entry.seq}`)
     if (id && regionElements.has(id)) regionDirtyCards.add(id)
     if (inspectorCard?.dshThreadId === entry.threadId
-      && [inspectorCard.questionMessage, inspectorCard.answer, inspectorCard.error].some(message => message?.sourceSeq === entry.seq)) inspectorChanged = true
+      && [...(inspectorCard.turnMessages ?? []), inspectorCard.questionMessage, inspectorCard.answer, inspectorCard.error].some(message => message?.sourceSeq === entry.seq)) inspectorChanged = true
   }
   if (inspectorChanged && inspectorBodyTimer === 0) {
     inspectorBodyTimer = window.setTimeout(() => { inspectorBodyTimer = 0; refreshCardInspector() }, 100)
@@ -3539,14 +3564,21 @@ app.addEventListener('click', async event => {
     }
     if (button.dataset.action === 'open-continue' && thread !== undefined) openContinue(thread, button.dataset.card)
     if (button.dataset.action === 'open-branch' && thread !== undefined) {
-      const requestedSeq = Number(button.dataset.seq)
-      if (button.dataset.card !== undefined && !Number.isInteger(requestedSeq)) return setError('请等待这张卡片的最终回答后再创建分支')
+      // Guard against empty `data-seq=""` since `Number("") === 0`.
+      const rawSeq = button.dataset.seq
+      const requestedSeq = typeof rawSeq === 'string' && rawSeq !== '' && Number.isInteger(Number(rawSeq)) ? Number(rawSeq) : undefined
+      if (button.dataset.card !== undefined && requestedSeq === undefined) return setError('请等待这张卡片的最终回答后再创建分支')
       const fallbackSeq = latestMessage(thread, 'assistant')?.sourceSeq
-      openBranch(thread, Number.isInteger(requestedSeq) ? requestedSeq : fallbackSeq, button.dataset.card)
+      openBranch(thread, requestedSeq ?? fallbackSeq, button.dataset.card)
     }
     if (button.dataset.action === 'cancel-draft') { state.draft = null; state.quickPhraseEditorOpen = false; render() }
     if (button.dataset.action === 'toggle-message' && button.dataset.message !== undefined) { state.expandedMessageIds.has(button.dataset.message) ? state.expandedMessageIds.delete(button.dataset.message) : state.expandedMessageIds.add(button.dataset.message); renderPreservingDetailScroll() }
-    if (button.dataset.action === 'open-dsh' && thread?.dshSessionId !== null) post('synapse:open-session', { sessionId: thread.dshSessionId, seq: Number.isInteger(Number(button.dataset.seq)) ? Number(button.dataset.seq) : undefined })
+    if (button.dataset.action === 'open-dsh' && thread !== undefined && thread.dshSessionId !== null) {
+      // Omit `seq` when `data-seq` is blank so DSH does not jump to event 0.
+      const rawSeq = button.dataset.seq
+      const seq = typeof rawSeq === 'string' && rawSeq !== '' && Number.isInteger(Number(rawSeq)) ? Number(rawSeq) : undefined
+      post('synapse:open-session', { sessionId: thread.dshSessionId, seq })
+    }
     if (button.dataset.action === 'archive-thread' && thread !== undefined) await archiveThread(thread)
     if (button.dataset.action === 'focus-thread' || button.dataset.action === 'show-workspace') {
       if (state.draft !== null) return setError('请先完成或取消正在编辑的追问或分支')
@@ -3724,17 +3756,16 @@ let projectionPollWorkspaceId = null
 let projectionPollError = ''
 let liveRenderTimer = 0
 let liveCardFrame = 0
-let liveCardSessionId = null
+const liveCardSessionIds = new Set()
 function scheduleLiveCardUpdate(sessionId) {
-  // Coalesce streaming chunks to one DOM patch per animation frame.
-  liveCardSessionId = sessionId
+  // Coalesce streaming chunks to one DOM patch per animation frame per session.
+  liveCardSessionIds.add(sessionId)
   if (liveCardFrame !== 0) return
   liveCardFrame = window.requestAnimationFrame(() => {
     liveCardFrame = 0
-    if (liveCardSessionId === null) return
-    const id = liveCardSessionId
-    liveCardSessionId = null
-    applyLiveReplyToCard(id)
+    const ids = [...liveCardSessionIds]
+    liveCardSessionIds.clear()
+    for (const id of ids) applyLiveReplyToCard(id)
   })
 }
 function applyLiveReplyToCard(sessionId) {

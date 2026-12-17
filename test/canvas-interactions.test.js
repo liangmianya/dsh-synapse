@@ -254,3 +254,61 @@ test('a draft already being sent cannot submit a second new session or fork', as
     assert.equal(context.state.draft.sending, true)
   }
 })
+
+test('a failed branch fork never clears the parent session pending reply', async () => {
+  let reported = null
+  const parent = { id: 'thread-parent', dshSessionId: 'session-parent' }
+  const context = vm.createContext({
+    state: {
+      activeId: parent.id,
+      workspace: { threads: [parent] },
+      draft: { kind: 'branch', parentId: parent.id, atSeq: 2, text: '尝试分支', sending: false },
+      pendingReplies: new Map([['session-parent', { text: '进行中', at: Date.now() }]]),
+      error: '',
+    },
+    conversationCards: () => [],
+    draftPlacement: () => null,
+    render() {},
+    invalidateCanvasGraph() {},
+    setError(error) { reported = error },
+    dshRpc: async () => { throw new Error('DSH 分支创建失败') },
+  })
+  vm.runInContext(snippet('async function submitDraft()', 'function threadsById()'), context)
+  await context.submitDraft()
+  assert.equal(context.state.pendingReplies.has('session-parent'), true)
+  assert.equal(context.state.draft.sending, false)
+  assert.match(reported.message, /分支创建失败/)
+})
+
+test('open-dsh ignores empty data-seq instead of sending seq 0 and guards missing threads', async () => {
+  const posted = []
+  let error = ''
+  const clickListeners = []
+  class FakeElement {
+    constructor(dataset = {}) { this.dataset = dataset }
+    closest(selector) { return selector === '[data-action]' ? this : null }
+  }
+  const context = vm.createContext({
+    Element: FakeElement,
+    HTMLElement: FakeElement,
+    app: { addEventListener(type, fn) { if (type === 'click') clickListeners.push(fn) } },
+    canvasViewport: () => null,
+    performCanvasAction: () => false,
+    post(type, payload) { posted.push({ type, payload }) },
+    setError(message) { error = message },
+    openBranch() { throw new Error('should not open branch without answer seq') },
+    latestMessage: () => null,
+    state: { workspace: { threads: [{ id: 't1', dshSessionId: 's1' }] } },
+  })
+  vm.runInContext(snippet("app.addEventListener('click', async event =>", "app.addEventListener('change', event =>"), context)
+  const click = async dataset => clickListeners[0]({ target: new FakeElement(dataset), detail: 1 })
+  await click({ action: 'open-dsh', thread: 't1', seq: '' })
+  await click({ action: 'open-dsh', thread: 't1', seq: '12' })
+  await click({ action: 'open-dsh', thread: 'missing', seq: '5' })
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [
+    { type: 'synapse:open-session', payload: { sessionId: 's1' } },
+    { type: 'synapse:open-session', payload: { sessionId: 's1', seq: 12 } },
+  ])
+  await click({ action: 'open-branch', thread: 't1', card: 't1:turn:1', seq: '' })
+  assert.match(error, /最终回答/)
+})

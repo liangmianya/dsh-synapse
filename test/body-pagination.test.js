@@ -192,3 +192,32 @@ test('retained graph cards keep previews when bodies are hydrated and then evict
   assert.equal(card.answer.hydrated, undefined)
   assert.equal(h.context.hydratedCard(card).answer.text, '预览')
 })
+
+test('inspector hydrates intermediate tool-step messages and schedules refresh when they load', async () => {
+  const h = harness(0)
+  const question = { sourceSeq: 1, kind: 'user', text: '查文件' }
+  const toolStep = { sourceSeq: 2, kind: 'assistant', text: '', process: [{ callId: 'c1', name: 'read_file', status: 'done' }] }
+  const answer = { sourceSeq: 3, kind: 'assistant', text: '完成', process: [] }
+  h.thread.messages = [question, toolStep, answer]
+  h.state.mode = 'canvas'
+  h.state.inspectorCardId = 'a:turn:1'
+  let inspectorTimerCalls = 0
+  h.context.window = { setTimeout() { inspectorTimerCalls += 1; return inspectorTimerCalls } }
+  h.context.inspectorBodyTimer = 0
+  h.context.regionView = null
+  h.context.regionElements = new Map()
+  h.context.regionDirtyCards = new Set()
+  h.context.updateRegionStatus = () => {}
+  h.context.syncCanvasViewport = () => {}
+  h.context.canvasGraphCache = {
+    allById: new Map([['a:turn:1', {
+      id: 'a:turn:1', dshThreadId: 'a', questionMessage: question, answer, error: null,
+      turnMessages: [question, toolStep, answer],
+    }]]),
+    byMessage: new Map(),
+  }
+  await h.hydrate()
+  assert.ok(h.cache.get('a', 2, h.context.bodyRevision(toolStep)), 'intermediate tool step should be hydrated')
+  h.context.refreshLoadedBodies([{ threadId: 'a', seq: 2 }])
+  assert.equal(inspectorTimerCalls, 1)
+})

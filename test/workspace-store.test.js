@@ -459,3 +459,32 @@ test('reads a closed session log from disk so its bodies stay available', { skip
   assert.equal(bodies['1'].text, '老问题')
   assert.equal(bodies['2'].text, '老回答')
 })
+
+test('tolerates missing event timestamps, avoids splitting surrogate pairs, and clears pending flush on direct save', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-synapse-resilience-'))
+  const dataFile = join(directory, 'state.json')
+  const store = new WorkspaceStore(dataFile)
+  t.after(() => {
+    clearTimeout(store.flushTimer)
+    clearTimeout(store.retryTimer)
+  })
+  const session = hostSession({ id: 's-resilience', header: { cwd: 'C:\\work\\resilience' }, inheritedEventCount: 0 })
+  const emojiTitle = `${'a'.repeat(41)}😀tail`
+  const emojiBody = `${'a'.repeat(279)}😀tail`
+  await store.projectEvents(session, [
+    { type: 'user/message', seq: 1, data: { content: [{ type: 'text', text: emojiTitle }] } },
+    { type: 'assistant/message', seq: 2, time: 'not-a-date', data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: emojiBody }] } } },
+    { type: 'tool/call', seq: 3, data: { turn: 1, step: 1, callId: 'c1', name: 'read_file' } },
+  ])
+  assert.equal(store.dirty, true)
+  assert.notEqual(store.flushTimer, null)
+
+  const [workspace] = await store.list()
+  const graph = await store.get(workspace.id)
+  const thread = graph.threads[0]
+  assert.doesNotMatch(thread.title, /\uFFFD/)
+  assert.doesNotMatch(thread.messages[1].text, /\uFFFD/)
+  await store.updateThread(thread.id, { position: { x: 100, y: 200 } })
+  assert.equal(store.dirty, false)
+  assert.equal(store.flushTimer, null)
+})

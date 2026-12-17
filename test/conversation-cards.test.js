@@ -415,3 +415,28 @@ test('still reads a v3-era process entry that only carries error and result', as
   assert.match(html, /b<\/span><span class="process-status process-status-error">失败/)
   assert.match(html, /c<\/span><span class="process-status process-status-pending">等待结果/)
 })
+
+test('resolves branchAnchors keyed by dshSessionId even when thread id differs', async () => {
+  const { conversationCards, state } = await loadConversationCards()
+  state.branchAnchors.set('dsh-session-child', 'thread-parent:turn:1')
+  const cards = conversationCards([
+    {
+      id: 'thread-parent', dshSessionId: 'dsh-session-parent', parentId: null, position: { x: 86, y: 82 },
+      messages: [
+        { kind: 'user', text: '第一轮', sourceSeq: 1 },
+        { kind: 'assistant', text: '第一轮回答', sourceSeq: 2 },
+        { kind: 'user', text: '第二轮', sourceSeq: 5 },
+        { kind: 'assistant', text: '第二轮回答', sourceSeq: 6 },
+      ],
+    },
+    {
+      id: 'thread-child', dshSessionId: 'dsh-session-child', parentId: 'thread-parent', sourceSeedLength: 8, position: { x: 86, y: 400 },
+      messages: [
+        { kind: 'user', text: '分支提问', sourceSeq: 9 },
+        { kind: 'assistant', text: '分支回答', sourceSeq: 10 },
+      ],
+    },
+  ])
+  const childTurn = cards.find(card => card.dshThreadId === 'thread-child')
+  assert.equal(childTurn.parentId, 'thread-parent:turn:1')
+})

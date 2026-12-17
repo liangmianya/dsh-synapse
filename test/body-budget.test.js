@@ -222,3 +222,14 @@ test('cache entry limit, missing files and real I/O errors release reader resour
   assert.equal(f.reader.activeReads, 0)
   assert.equal(f.reader.inflight.size, 0)
 })
+
+test('rejects path-traversal session ids when looking up closed logs', async t => {
+  const f = await logs(t)
+  await mkdir(join(f.directory, 'escape'), { recursive: true })
+  await writeFile(join(f.directory, 'escape', 'session.v4.jsonl.zstd'), frame([event(1, '机密')]))
+  await f.put('legit', frame([event(1, '正常')]))
+  for (const bad of ['../escape', '..\\escape', 'workspace/legit', '..', '.', 'a\0b']) {
+    assert.equal(await f.reader.events(bad), null)
+    assert.equal(await f.reader.scan(bad, () => {}), null)
+  }
+})

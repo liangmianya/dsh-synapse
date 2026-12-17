@@ -496,6 +496,8 @@ export class SessionLogReader {
   }
 
   async findLog(sessionId) {
+    // Reject path separators and traversal segments before joining under sessionsDir.
+    if (typeof sessionId !== 'string' || sessionId === '' || sessionId === '.' || sessionId === '..' || /[\\/\0]/.test(sessionId)) return null
     let workspaces
     try { workspaces = await readdir(this.directory, { withFileTypes: true }) }
     catch (error) { if (error.code === 'ENOENT') return null; throw error }
@@ -504,7 +506,7 @@ export class SessionLogReader {
       const directory = join(this.directory, workspace.name, sessionId)
       let files
       try { files = await readdir(directory) }
-      catch (error) { if (error.code === 'ENOENT') continue; throw error }
+      catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') continue; throw error }
       const log = files.find(name => SESSION_LOG_PATTERN.test(name))
       if (log !== undefined) return join(directory, log)
     }

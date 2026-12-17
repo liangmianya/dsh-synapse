@@ -214,6 +214,7 @@ async function loadBridge(options = {}) {
       return id
     },
     fork: async forkOptions => {
+      if (options.forkError !== undefined) throw options.forkError
       record(calls.forked, forkOptions)
       const id = 'session-fork'
       rows.set(id, sessionRow(id, { displayTitle: 'DSH 分支' }))
@@ -247,7 +248,12 @@ async function loadBridge(options = {}) {
     },
   }
 
-  const uiWorkspace = { openSession: target => { record(calls.opened, target) } }
+  const uiWorkspace = {
+    openSession: target => {
+      if (options.openSessionError !== undefined) throw options.openSessionError
+      record(calls.opened, target)
+    },
+  }
 
   const uiConversation = {
     binding: id => {
@@ -978,5 +984,33 @@ test('keeps owned running references stable and releases live subscriptions whil
   bridge.message({ type: 'synapse:map-ready' })
   assert.equal(bridge.calls.retain.length, 2)
   assert.equal(bridge.activeSubscriptions(), 4)
+  bridge.dispose()
+})
+
+test('fork failure includes requestId so the map settles the pending RPC immediately', async () => {
+  const bridge = await loadBridge({
+    sessions: [sessionRow('session-parent')],
+    forkError: new Error('turn still running'),
+  })
+  bridge.message({ type: 'synapse:fork-session', requestId: 'req-fork-fail', sessionId: 'session-parent', atSeq: 12 })
+  await bridge.settle()
+  const err = bridge.postedOf('synapse:bridge-error').at(-1)
+  assert.equal(err.requestId, 'req-fork-fail')
+  assert.match(err.message, /分支创建失败/)
+  bridge.dispose()
+})
+
+test('open-session failure does not schedule scroll retry attempts', async () => {
+  let loadCalls = 0
+  const bridge = await loadBridge({
+    sessions: [sessionRow('session-missing')],
+    retained: ['session-missing'],
+    openSessionError: new Error('gone'),
+    loadThrough: async () => { loadCalls += 1 },
+  })
+  bridge.message({ type: 'synapse:open-session', sessionId: 'session-missing', seq: 5 })
+  await bridge.advance(4_000)
+  assert.equal(loadCalls, 0)
+  assert.equal(bridge.postedOf('synapse:bridge-error').at(-1).message, '关联的 DSH 会话已不可用')
   bridge.dispose()
 })

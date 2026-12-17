@@ -502,6 +502,16 @@ export class WorkspaceStore {
       await writeFile(temporaryFile, `${JSON.stringify(this.state)}\n`, 'utf8')
       await rename(temporaryFile, this.dataFile)
       this.lastKnownMtime = (await stat(this.dataFile)).mtimeMs
+      // The full state is now on disk; drop any deferred flush or lock retry.
+      this.dirty = false
+      if (this.flushTimer !== null) {
+        clearTimeout(this.flushTimer)
+        this.flushTimer = null
+      }
+      if (this.retryTimer !== null) {
+        clearTimeout(this.retryTimer)
+        this.retryTimer = null
+      }
     } finally {
       await this.releaseLock()
     }
@@ -662,7 +672,7 @@ export class WorkspaceStore {
       if (thread.title === title && thread.dshSessionTitle === title) return false
       thread.title = title
       thread.dshSessionTitle = title
-      thread.updatedAt = new Date(event.time).toISOString()
+      thread.updatedAt = eventTimestamp(event.time)
       workspace.updatedAt = thread.updatedAt
       return true
     }
@@ -675,7 +685,7 @@ export class WorkspaceStore {
     if (seqs ? seqs.has(event.seq) : thread.messages.some(message => message.sourceSeq === event.seq)) return false
     const projection = projectableEvent(event)
     if (projection === null) return false
-    const at = new Date(event.time).toISOString()
+    const at = eventTimestamp(event.time)
     const message = {
       id: randomUUID(),
       text: projection.text,
@@ -743,7 +753,7 @@ export class WorkspaceStore {
         entry.name = name
       }
     }
-    thread.updatedAt = new Date(event.time).toISOString()
+    thread.updatedAt = eventTimestamp(event.time)
     return true
   }
 
@@ -1024,9 +1034,25 @@ function noteProjection(kind, text) {
   return { kind, text: excerpt, length: normalized.length, truncated: excerpt.length < normalized.length }
 }
 
+/** Slice up to `max` UTF-16 code units without splitting a surrogate pair. */
+function safeSlice(text, max) {
+  let end = Math.min(text.length, max)
+  if (end > 0 && /[\uD800-\uDBFF]/.test(text[end - 1])) end -= 1
+  return text.slice(0, end)
+}
+
+/** Normalize an event timestamp, falling back to now when missing or invalid. */
+function eventTimestamp(time) {
+  if (time !== null && time !== undefined) {
+    const date = new Date(time)
+    if (!Number.isNaN(date.getTime())) return date.toISOString()
+  }
+  return new Date().toISOString()
+}
+
 /** Short preview kept in the workspace file, with an ellipsis when cut. */
 function excerptOf(text) {
-  const excerpt = text.length <= EXCERPT_CHARS ? text : `${text.slice(0, EXCERPT_CHARS).trimEnd()}…`
+  const excerpt = text.length <= EXCERPT_CHARS ? text : `${safeSlice(text, EXCERPT_CHARS).trimEnd()}…`
   return Buffer.from(excerpt, 'utf8').toString('utf8')
 }
 
@@ -1070,7 +1096,7 @@ function sameProjection(a, b) {
 
 function titleFromText(text) {
   const line = text.replaceAll(/\s+/g, ' ').trim()
-  return (line.length > 42 ? `${line.slice(0, 42)}...` : line) || 'DSH 会话'
+  return (line.length > 42 ? `${safeSlice(line, 42)}...` : line) || 'DSH 会话'
 }
 
 function sessionCwd(session) {
@@ -1237,14 +1263,16 @@ export function apply(ctx, config) {
   const trustedHosts = new Set(['localhost', '127.0.0.1', ...[...(config?.trustedHosts ?? [])].map(host => String(host).trim().toLowerCase()).filter(Boolean)])
   const api = async (req, res) => {
     try {
-      const hostname = (typeof req.headers.host === 'string' ? req.headers.host : '').replace(/:\d+$/, '').toLowerCase()
-      if (!trustedHosts.has(hostname)) return sendJson(res, 403, { error: '不被信任的 Host' })
+      // Match exact `host:port` entries as well as portless `hostname` entries.
+      const host = (typeof req.headers.host === 'string' ? req.headers.host : '').trim().toLowerCase()
+      const hostname = host.replace(/:\d+$/, '')
+      if (!trustedHosts.has(host) && !trustedHosts.has(hostname)) return sendJson(res, 403, { error: '不被信任的 Host' })
       const path = new URL(req.url ?? '/', 'http://dsh.local').pathname
       if (path === '/synapse/api/info' && req.method === 'GET') return sendJson(res, 200, PLUGIN_INFO)
       if (path === '/synapse/api/reset' && req.method === 'POST') return sendJson(res, 200, await store.clearLegacy(ctx.sessions.list()))
       if (path === '/synapse/api/workspaces') {
         if (req.method === 'GET') return sendJson(res, 200, { workspaces: await store.list() })
-        if (req.method === 'POST') return sendJson(res, 201, { workspace: await store.create((await readJson(req)).title) })
+        if (req.method === 'POST') return sendJson(res, 201, { workspace: await store.create((await readJson(req))?.title) })
       }
       if (path === '/synapse/api/threads/query' && req.method === 'POST') return sendJson(res, 200, { threads: await store.threadsForSessions((await readJson(req, MAX_BULK_BODY_BYTES))?.sessionIds) })
       const workspace = /^\/synapse\/api\/workspaces\/([0-9a-f-]+)$/i.exec(path)
@@ -1256,7 +1284,7 @@ export function apply(ctx, config) {
       if (branch !== null && req.method === 'POST') return sendJson(res, 201, { thread: await store.branch(branch[1], await readJson(req)) })
       if (path === '/synapse/api/sessions/sync' && req.method === 'POST') { const body = await readJson(req, MAX_BULK_BODY_BYTES); return sendJson(res, 200, { workspaces: await store.syncSessions(body?.sessions, body?.removedSessionIds) }) }
       const messages = /^\/synapse\/api\/threads\/([0-9a-f-]+)\/messages$/i.exec(path)
-      if (messages !== null && req.method === 'POST') return sendJson(res, 201, { thread: await store.addMessage(messages[1], (await readJson(req)).text) })
+      if (messages !== null && req.method === 'POST') return sendJson(res, 201, { thread: await store.addMessage(messages[1], (await readJson(req))?.text) })
       const full = /^\/synapse\/api\/threads\/([0-9a-f-]+)\/full$/i.exec(path)
       if (full !== null && req.method === 'GET') {
         const params = new URL(req.url ?? '/', 'http://dsh.local').searchParams
