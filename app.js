@@ -5,8 +5,18 @@ const CARD_POSITIONS_KEY = 'dsh-synapse:card-positions:v3'
 const COLLAPSED_CARDS_KEY = 'dsh-synapse:collapsed-cards:v1'
 const QUICK_PHRASES_KEY = 'dsh-synapse:quick-phrases:v1'
 const PREFERENCES_KEY = 'dsh-synapse:preferences:v1'
-const DEFAULT_PREFERENCES = Object.freeze({ zoomSpeed: 'standard', wheelBehavior: 'pan', sendShortcut: 'modifier-enter', readingSize: 'standard', theme: 'host' })
+const DEFAULT_PREFERENCES = Object.freeze({ zoomSpeed: 'standard', wheelBehavior: 'pan', sendShortcut: 'modifier-enter', readingSize: 'standard', theme: 'host', inspectorWidth: 460, textScale: 1 })
 const ZOOM_SPEED_FACTORS = Object.freeze({ slow: .6, standard: 1, fast: 1.6 })
+// The card inspector keeps at least this much canvas visible beside it. Keep in
+// sync with the `calc(100% - 320px)` bound in styles.css.
+const INSPECTOR_CANVAS_GUTTER = 320
+const INSPECTOR_WIDTH_MIN = 320
+const INSPECTOR_WIDTH_MAX = 1600
+// Cmd/Ctrl + = and - scale every text size in the map, like DSH's conversation
+// font shortcut. The canvas keeps its own world-space zoom for cards.
+const TEXT_SCALE_MIN = 0.8
+const TEXT_SCALE_MAX = 1.6
+const TEXT_SCALE_STEP = 0.05
 function normalizePreferences(value) {
   const input = value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}
   return {
@@ -15,6 +25,12 @@ function normalizePreferences(value) {
     sendShortcut: ['modifier-enter', 'enter'].includes(input.sendShortcut) ? input.sendShortcut : DEFAULT_PREFERENCES.sendShortcut,
     readingSize: ['standard', 'large'].includes(input.readingSize) ? input.readingSize : DEFAULT_PREFERENCES.readingSize,
     theme: ['host', 'light', 'dark', 'green', 'pink', 'blue'].includes(input.theme) ? input.theme : DEFAULT_PREFERENCES.theme,
+    inspectorWidth: Number.isFinite(input.inspectorWidth)
+      ? Math.min(INSPECTOR_WIDTH_MAX, Math.max(INSPECTOR_WIDTH_MIN, Math.round(input.inspectorWidth)))
+      : DEFAULT_PREFERENCES.inspectorWidth,
+    textScale: Number.isFinite(input.textScale)
+      ? Math.min(TEXT_SCALE_MAX, Math.max(TEXT_SCALE_MIN, Math.round(input.textScale * 100) / 100))
+      : DEFAULT_PREFERENCES.textScale,
   }
 }
 function loadPreferences() {
@@ -29,6 +45,8 @@ function applyPreferences() {
   if (['green', 'pink', 'blue'].includes(preferences.theme)) root.dataset.skin = preferences.theme
   else delete root.dataset.skin
   root.dataset.readingSize = preferences.readingSize
+  root.style?.setProperty('--card-inspector-pref-width', `${preferences.inspectorWidth}px`)
+  root.style?.setProperty('--ui-text-scale', String(preferences.textScale))
 }
 function persistPreferences() {
   try { localStorage.setItem(PREFERENCES_KEY, JSON.stringify(preferences)) } catch { /* Storage can be disabled. */ }
@@ -40,6 +58,14 @@ function setPreference(key, value) {
   preferences = next
   persistPreferences()
   applyPreferences()
+}
+function setTextScale(value) {
+  const next = Math.min(TEXT_SCALE_MAX, Math.max(TEXT_SCALE_MIN, Math.round(value * 100) / 100))
+  setPreference('textScale', next)
+  return preferences.textScale
+}
+function adjustTextScale(direction) {
+  return setTextScale(preferences.textScale + direction * TEXT_SCALE_STEP)
 }
 function restoreDefaultPreferences() {
   cancelCanvasZoom()
@@ -2401,7 +2427,19 @@ function renderCardInspector(card) {
     : ''
   const openDshAction = `<button class="primary" type="button" data-action="open-dsh" data-thread="${thread.id}" data-seq="${Number.isInteger(card.answer?.sourceSeq) ? card.answer.sourceSeq : ''}"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M7 3.5H4.5A1.5 1.5 0 0 0 3 5v6.5A1.5 1.5 0 0 0 4.5 13H11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M9.5 3.5h3v3M12.4 3.6 7.5 8.5"/></svg>在 DSH 中打开</button>`
   const notices = messages.map(message => bodyNotice(thread, message)).filter(Boolean)
-  return `<aside class="card-inspector${state.inspectorOpening ? ' is-opening' : ''}" aria-label="卡片详情" data-inspector-card="${escapeHtml(card.id)}"><header class="card-inspector-head"><div><div class="card-inspector-meta"><span>第 ${card.turnIndex + 1} 轮</span>${card.error === null ? '' : '<span class="card-inspector-error-status">失败</span>'}${process.length > 0 ? `<span>工具 ${process.length}</span>` : ''}</div><h2 title="${escapeHtml(card.question)}">${escapeHtml(card.question)}</h2></div><button class="card-inspector-close" type="button" data-action="close-card-inspector" aria-label="关闭卡片详情" title="关闭"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button></header><div class="card-inspector-scroll">${error}${answer}${processRecordsHtml}${notices[0] ?? ''}</div><footer class="card-inspector-actions">${continueAction}${branch}${openDshAction}</footer></aside>`
+  return `<aside class="card-inspector${state.inspectorOpening ? ' is-opening' : ''}" aria-label="卡片详情" data-inspector-card="${escapeHtml(card.id)}"><div class="card-inspector-resize" role="separator" aria-orientation="vertical" aria-label="调整卡片详情宽度" aria-valuemin="${INSPECTOR_WIDTH_MIN}" aria-valuemax="${inspectorWidthMax()}" aria-valuenow="${preferences.inspectorWidth}" title="拖动调整宽度，双击恢复默认" tabindex="0" data-inspector-resize></div><header class="card-inspector-head"><div><div class="card-inspector-meta"><span>第 ${card.turnIndex + 1} 轮</span>${card.error === null ? '' : '<span class="card-inspector-error-status">失败</span>'}${process.length > 0 ? `<span>工具 ${process.length}</span>` : ''}</div><h2 title="${escapeHtml(card.question)}">${escapeHtml(card.question)}</h2></div><button class="card-inspector-close" type="button" data-action="close-card-inspector" aria-label="关闭卡片详情" title="关闭"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button></header><div class="card-inspector-scroll">${error}${answer}${processRecordsHtml}${notices[0] ?? ''}</div><footer class="card-inspector-actions">${continueAction}${branch}${openDshAction}</footer></aside>`
+}
+
+function inspectorWidthMax() {
+  const view = document.querySelector('.canvas-view')
+  const available = view instanceof HTMLElement && view.clientWidth > 0 ? view.clientWidth - INSPECTOR_CANVAS_GUTTER : INSPECTOR_WIDTH_MAX
+  return Math.max(INSPECTOR_WIDTH_MIN, Math.min(INSPECTOR_WIDTH_MAX, available))
+}
+
+function setInspectorWidth(width) {
+  const next = Math.min(inspectorWidthMax(), Math.max(INSPECTOR_WIDTH_MIN, Math.round(width)))
+  setPreference('inspectorWidth', next)
+  return next
 }
 
 function detailPage(thread) {
@@ -2790,6 +2828,7 @@ const DRAG_THRESHOLD = 5 // Screen pixels, independent of canvas zoom.
 let canvasTool = 'select'
 let spacePan = false
 let activeCanvasGesture = null
+let activeInspectorResize = null
 let suppressCanvasClick = false
 
 function syncCanvasInteraction() {
@@ -2802,6 +2841,7 @@ function syncCanvasInteraction() {
 
 function resetCanvasInteraction() {
   activeCanvasGesture?.stop(true)
+  activeInspectorResize?.stop(true)
   spacePan = false
   closeCanvasMenu({ restoreFocus: false })
   syncCanvasInteraction()
@@ -2905,6 +2945,79 @@ function beginCanvasGesture(event, viewport, card = null) {
   document.addEventListener('pointerup', up)
   document.addEventListener('pointercancel', cancel)
   owner.addEventListener('lostpointercapture', lost)
+}
+
+// The card inspector is anchored to the right edge, so the drag handle on its
+// left edge widens it by moving left. Width lives in preferences so it survives
+// reloads and Restore defaults; only the final value is persisted.
+function beginInspectorResize(event, handle) {
+  const inspector = handle.closest('.card-inspector')
+  const view = handle.closest('.canvas-view')
+  if (!(inspector instanceof HTMLElement) || !(view instanceof HTMLElement) || activeInspectorResize !== null) return
+  event.preventDefault()
+  const startX = event.clientX
+  const startWidth = inspector.getBoundingClientRect().width || preferences.inspectorWidth
+  const original = preferences.inspectorWidth
+  const maxWidth = inspectorWidthMax()
+  let width = startWidth
+  let moved = false
+  let frame = 0
+  let stopped = false
+  const apply = () => {
+    frame = 0
+    width = Math.min(maxWidth, Math.max(INSPECTOR_WIDTH_MIN, Math.round(width)))
+    preferences.inspectorWidth = width
+    document.documentElement.style?.setProperty('--card-inspector-pref-width', `${width}px`)
+    handle.setAttribute('aria-valuenow', String(width))
+    handle.setAttribute('aria-valuemax', String(maxWidth))
+  }
+  const move = next => {
+    if (next.pointerId !== event.pointerId) return
+    const dx = next.clientX - startX
+    if (!moved && Math.abs(dx) < 2) return
+    if (!moved) {
+      moved = true
+      inspector.classList.add('is-resizing')
+      document.body?.classList.add('is-resizing-inspector')
+      if (next.type !== 'pointerup') handle.setPointerCapture(event.pointerId)
+    }
+    width = startWidth - dx
+    if (frame === 0) frame = window.requestAnimationFrame(apply)
+  }
+  const stop = (cancelled = false) => {
+    if (stopped) return
+    stopped = true
+    document.removeEventListener('pointermove', move)
+    document.removeEventListener('pointerup', up)
+    document.removeEventListener('pointercancel', cancel)
+    handle.removeEventListener('lostpointercapture', lost)
+    if (frame !== 0) window.cancelAnimationFrame(frame)
+    inspector.classList.remove('is-resizing')
+    document.body?.classList.remove('is-resizing-inspector')
+    if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId)
+    activeInspectorResize = null
+    if (cancelled) {
+      preferences.inspectorWidth = original
+      applyPreferences()
+    } else if (moved) {
+      apply()
+      setPreference('inspectorWidth', width)
+    }
+  }
+  const up = next => {
+    if (next.pointerId !== event.pointerId) return
+    move(next)
+    stop()
+  }
+  // Browser-initiated capture loss commits the last width, like card drags.
+  const cancel = next => { if (next.pointerId === event.pointerId) stop(true) }
+  const lost = next => { if (next.pointerId === event.pointerId) stop() }
+  activeInspectorResize = { stop }
+  document.addEventListener('pointermove', move)
+  document.addEventListener('pointerup', up)
+  document.addEventListener('pointercancel', cancel)
+  handle.addEventListener('lostpointercapture', lost)
+  handle.focus({ preventScroll: true })
 }
 
 function canvasViewport(target) {
@@ -3168,6 +3281,9 @@ function openShortcutHelp() {
     ['Shift + 1 / Shift + 2', '适配当前范围 / 适配选中卡片'],
     ['F', '居中选中卡片或当前会话末轮，保持缩放'],
     ['Esc', '取消手势 → 关闭菜单或弹窗 → 输入框失焦 → 关闭阅读面板'],
+    ['Ctrl / ⌘ + =', '放大界面文字'],
+    ['Ctrl / ⌘ + -', '缩小界面文字'],
+    ['Ctrl / ⌘ + 0', '恢复界面文字大小'],
     ['Ctrl / ⌘ + Enter', '发送消息（默认 Enter 换行）'],
     ['?', '打开此快捷键帮助'],
   ]
@@ -3230,6 +3346,28 @@ function queueSelectionFollowup() {
   if (selectionFollowupFrame !== 0) return
   selectionFollowupFrame = window.requestAnimationFrame(updateSelectionFollowup)
 }
+
+app.addEventListener('pointerdown', event => {
+  const handle = event.target instanceof Element ? event.target.closest('[data-inspector-resize]') : null
+  if (handle === null || state.mode !== 'canvas' || event.isPrimary === false || event.button !== 0) return
+  beginInspectorResize(event, handle)
+})
+
+app.addEventListener('keydown', event => {
+  const handle = event.target instanceof Element ? event.target.closest('[data-inspector-resize]') : null
+  if (handle === null || state.mode !== 'canvas' || event.ctrlKey || event.metaKey || event.altKey) return
+  const step = event.shiftKey ? 48 : 16
+  let width = preferences.inspectorWidth
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') width += step
+  else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') width -= step
+  else if (event.key === 'Home') width = INSPECTOR_WIDTH_MIN
+  else if (event.key === 'End') width = inspectorWidthMax()
+  else return
+  event.preventDefault()
+  const next = setInspectorWidth(width)
+  handle.setAttribute('aria-valuenow', String(next))
+  handle.setAttribute('aria-valuemax', String(inspectorWidthMax()))
+})
 
 app.addEventListener('pointerdown', event => {
   const viewport = canvasViewport(event.target)
@@ -3301,6 +3439,7 @@ function isEditableTarget(target) {
 
 function handleMapEscape() {
   if (!state.mapVisible) return false
+  if (activeInspectorResize !== null) { activeInspectorResize.stop(true); return true }
   if (activeCanvasGesture !== null) { resetCanvasInteraction(); return true }
   if (canvasZoomAnimation !== null || pendingWheelPan !== null) { cancelCanvasZoom(); return true }
   if (spacePan) { spacePan = false; syncCanvasInteraction(); return true }
@@ -3391,6 +3530,13 @@ app.addEventListener('keydown', event => {
 
 app.addEventListener('dblclick', event => {
   if (suppressCanvasClick || canvasTool === 'pan' || spacePan || state.mode !== 'canvas') return
+  const resizeHandle = event.target instanceof Element ? event.target.closest('[data-inspector-resize]') : null
+  if (resizeHandle !== null) {
+    event.preventDefault()
+    const width = setInspectorWidth(DEFAULT_PREFERENCES.inspectorWidth)
+    resizeHandle.setAttribute('aria-valuenow', String(width))
+    return
+  }
   const title = event.target instanceof Element ? event.target.closest('.thread-title[data-action="select-card"]') : null
   if (!(title instanceof HTMLElement)) return
   const thread = state.workspace?.threads.find(item => item.id === title.dataset.thread)
@@ -3806,3 +3952,29 @@ async function pollProjection() {
 void pollProjection().then(queueFirstUseSupportPrompt)
 window.setInterval(() => { void pollProjection() }, 1_000)
 window.addEventListener('resize', () => syncCanvasViewport({ immediate: true }))
+
+// DSH's desktop font-size shortcut is handled by the host window, so it never
+// reaches this document when the map iframe has focus. Web keeps the browser's
+// own page zoom, and only desktop DSH is intercepted here.
+function isDesktopHost() {
+  if (window.parent === window) return document.documentElement.dataset.platform !== undefined
+  try { return window.parent.document.documentElement.dataset.platform !== undefined } catch { return false }
+}
+
+function handleTextScaleShortcut(event) {
+  if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey) return
+  const primary = event.metaKey || event.ctrlKey
+  if (!primary || (event.metaKey && event.ctrlKey)) return
+  let direction = 0
+  let reset = false
+  if (event.code === 'Equal' || event.code === 'NumpadAdd') direction = 1
+  else if ((event.code === 'Minus' || event.code === 'NumpadSubtract') && !event.shiftKey) direction = -1
+  else if (event.code === 'Digit0' || event.code === 'Numpad0') reset = true
+  else return
+  if (!isDesktopHost()) return
+  event.preventDefault()
+  if (reset) setTextScale(DEFAULT_PREFERENCES.textScale)
+  else adjustTextScale(direction)
+}
+
+window.addEventListener('keydown', handleTextScaleShortcut)
