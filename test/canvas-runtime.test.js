@@ -378,3 +378,18 @@ test('streaming leaves cards alone during gestures and preserves a completed ans
   assert.equal(h.latest.answer.text, '最终回答')
   assert.equal(h.updates, 1)
 })
+
+test('flushes concurrent streaming sessions in the same animation frame without dropping earlier sessions', () => {
+  const h = liveHarness()
+  const latestB = card('latest-b', { answer: null })
+  h.context.state.workspace.threads.push({ id: 'thread-b', dshSessionId: 'session-b' })
+  h.context.state.liveReplies.set('session-b', { running: true, text: '会话B流式输出' })
+  h.context.canvasGraphCache.latestByThread.set('thread-b', latestB)
+  h.context.regionElements.set('latest-b', {})
+  h.context.scheduleLiveCardUpdate('session-a')
+  h.context.scheduleLiveCardUpdate('session-b')
+  assert.equal(h.frames.length, 1)
+  h.frames.shift()()
+  assert.equal(h.latest.answer.text, '第一段')
+  assert.equal(latestB.answer.text, '会话B流式输出')
+})

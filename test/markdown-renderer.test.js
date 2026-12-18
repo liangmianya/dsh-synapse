@@ -22,3 +22,9 @@ test('renders PowerShell marker-only diagnostic lines without stalling', async (
   assert.match(result, /cmd : Access is denied/)
   assert.match(result, /CategoryInfo/)
 })
+
+test('preserves markdown operators inside inline code spans without breaking outer emphasis', async () => {
+  const renderMarkdown = await loadRenderer()
+  assert.equal(renderMarkdown('Use `a * b * c` and `**kwargs` and `~~raw~~`'), '<p>Use <code>a * b * c</code> and <code>**kwargs</code> and <code>~~raw~~</code></p>')
+  assert.equal(renderMarkdown('**bold `a*b*c` text**'), '<p><strong>bold <code>a*b*c</code> text</strong></p>')
+})

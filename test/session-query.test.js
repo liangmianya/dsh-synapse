@@ -88,3 +88,33 @@ test('session query API returns partial matches and retains validation and Host 
   assert.equal((await infoRequest({ method: 'POST' })).status, 404)
   assert.equal(await readFile(dataFile, 'utf8'), before)
 })
+
+test('trustedHosts accepts host:port entries and JSON null bodies return 400 instead of 500', async t => {
+  const { dataFile } = await fixture(t)
+  let handler
+  const errors = []
+  apply({
+    logger: { warn() {}, error: error => errors.push(error) },
+    sessions: { list: () => [] },
+    effect: effect => effect(),
+    webServer: { register(route) { if (route.path === '/synapse/api') handler = route.handler; return () => {} } },
+  }, { dataFile, autoProjection: false, trustedHosts: ['192.168.1.10:3080', 'lan.example'] })
+  async function request(body, { host = 'localhost:3000', method = 'POST', url = '/synapse/api/workspaces' } = {}) {
+    const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))])
+    Object.assign(req, { headers: { host }, method, url })
+    let status
+    let result
+    await handler(req, { writeHead(code) { status = code }, end(value) { result = JSON.parse(value) } })
+    return { status, body: result }
+  }
+  assert.equal((await request(undefined, { method: 'GET', url: '/synapse/api/info', host: '192.168.1.10:3080' })).status, 200)
+  assert.equal((await request(undefined, { method: 'GET', url: '/synapse/api/info', host: '192.168.1.10:9999' })).status, 403)
+  assert.equal((await request(undefined, { method: 'GET', url: '/synapse/api/info', host: 'lan.example:8443' })).status, 200)
+  const created = await request({ title: '测试空间' })
+  assert.equal(created.status, 201)
+  const thread = await request({ title: '测试节点' }, { url: `/synapse/api/workspaces/${created.body.workspace.id}` })
+  assert.equal(thread.status, 201)
+  assert.equal((await request(null, { url: '/synapse/api/workspaces' })).status, 400)
+  assert.equal((await request(null, { url: `/synapse/api/threads/${thread.body.thread.id}/messages` })).status, 400)
+  assert.deepEqual(errors, [])
+})

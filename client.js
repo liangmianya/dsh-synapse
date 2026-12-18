@@ -690,7 +690,7 @@ window.__ModuleLoader__.load({
         if (event.data.type === 'synapse:open-session') {
           // 0.1.7 moved navigation out of the Session Controller: selecting a
           // Session and showing its Conversation is one Workspace UI action.
-          try { ctx.uiWorkspace.openSession(event.data.sessionId); close() } catch { send('synapse:bridge-error', { message: NO_SESSION }) }
+          try { ctx.uiWorkspace.openSession(event.data.sessionId); close() } catch { send('synapse:bridge-error', { message: NO_SESSION }); return }
           // Best-effort anchor to the requested turn: chat nodes expose their
           // source event seq (anchorSeq) and render with data-chat-anchor-key,
           // so resolve seq -> node key -> scroll once the view materializes.
@@ -772,7 +772,7 @@ window.__ModuleLoader__.load({
           ctx.sessions.fork({ sessionId: event.data.sessionId, atSeq, increaseTitle: true }).then(id => {
             const snapshot = ctx.sessions.list.getSnapshot()
             send('synapse:forked-session', { requestId: event.data.requestId, session: { id, title: snapshot.byId[id]?.displayTitle ?? 'DSH 分支' } })
-          }).catch(() => { send('synapse:bridge-error', { message: 'DSH 分支创建失败，请确认源会话已经完成当前轮次' }) })
+          }).catch(() => { send('synapse:bridge-error', { requestId: event.data.requestId, message: 'DSH 分支创建失败，请确认源会话已经完成当前轮次' }) })
           return
         }
         if (event.data.type === 'synapse:send-message') {
