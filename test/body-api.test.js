@@ -100,7 +100,8 @@ test('missing or over-limit closed logs preserve the requested previews and say 
   assert.equal(missing.status, 200, f.errors.map(error => error.stack).join('\n'))
   assert.equal(missing.body.unavailable, true)
   assert.equal(missing.body.messages['1'].text, '回答1')
-  assert.equal(missing.body.messages['1'].previewOnly, true)
+  assert.equal(missing.body.messages['1'].previewOnly, false)
+  assert.equal(missing.body.messages['1'].local, true)
   await f.closedLog(zstdCompressSync(Buffer.alloc(LOG_LIMITS.frameBytes + 1, 65)))
   const limited = await f.request('seqs=1')
   assert.equal(limited.status, 200)
@@ -111,7 +112,7 @@ test('missing or over-limit closed logs preserve the requested previews and say 
   assert.equal(f.errors.length, 0)
 })
 
-test('closed body API reads selected bodies and preserves previews for missing events', async t => {
+test('closed body API reads selected bodies and preserves retained local bodies for missing events', async t => {
   const f = await fixture(t)
   const values = f.events.filter(value => value.seq === 1)
   await f.closedLog(zstdCompressSync(Buffer.from(values.map(value => JSON.stringify(value)).join('\n'))))
@@ -119,7 +120,7 @@ test('closed body API reads selected bodies and preserves previews for missing e
   assert.equal(response.body.messages['1'].text, '回答1')
   assert.equal(response.body.messages['1'].previewOnly, undefined)
   assert.equal(response.body.messages['2'].text, '问题2')
-  assert.equal(response.body.messages['2'].reason, 'missing')
+  assert.equal(response.body.messages['2'].reason, 'local')
   assert.equal(response.body.nextCursor, null)
 })
 
