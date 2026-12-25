@@ -149,7 +149,9 @@ async function loadBridge(options = {}) {
     // The activated view source `target('chat')` resolves to is the only place
     // the in-flight reply and the anchor seq -> key index remain observable.
     nodes: { values: () => options.chatNodes ?? [] },
-    legacy: { partial: options.partial ?? null },
+    // DSH 0.4 dropped the legacy partial; tests that model its ChatSnapshot
+    // omit this field entirely.
+    ...(options.withLegacy === false ? {} : { legacy: { partial: options.partial ?? null } }),
   }
 
   const sessionFace = id => ({
@@ -584,6 +586,41 @@ test('mirrors the streaming reply the activated Chat view publishes', async () =
   bridge.chatChanged()
   assert.equal(bridge.postedOf('synapse:live-reply').length, 2)
   assert.equal(bridge.postedOf('synapse:live-reply')[1].text, '正在分析')
+})
+
+test('reads the streaming reply from the DSH 0.4 ChatSnapshot nodes', async () => {
+  const bridge = await loadBridge({
+    sessions: [sessionRow('session-live', { retainedBy: { mainView: 1 }, running: true })],
+    retained: ['session-live'],
+    withLegacy: false,
+    chatNodes: [
+      { anchorSeq: 1, key: 'settled', kind: 'assistant-step', data: { status: 'settled', turn: 1, step: 1, blocks: [{ kind: 'text', text: '上一段' }] } },
+      { anchorSeq: 2, key: 'running', kind: 'assistant-step', data: { status: 'running', turn: 1, step: 2, blocks: [{ kind: 'reasoning', text: '略' }, { kind: 'text', text: '正在分析' }] } },
+    ],
+  })
+  bridge.message({ type: 'synapse:map-ready' })
+
+  assert.deepEqual(bridge.postedOf('synapse:live-reply')[0], { source: 'dsh-synapse', type: 'synapse:live-reply', sessionId: 'session-live', running: true, text: '正在分析' })
+})
+
+test('keeps syncing sessions when the DSH 0.4 ChatSnapshot has no legacy partial', async () => {
+  const bridge = await loadBridge({
+    sessions: [sessionRow('session-live', { retainedBy: { mainView: 1 }, running: true })],
+    retained: ['session-live'],
+    withLegacy: false,
+    chatNodes: [
+      { anchorSeq: 2, key: 'running', kind: 'assistant-step', data: { status: 'running', turn: 1, step: 1, blocks: [{ kind: 'text', text: '正在分析' }] } },
+    ],
+  })
+  bridge.message({ type: 'synapse:map-ready' })
+  assert.deepEqual(bridge.postedOf('synapse:workspaces').at(-1).workspaces.at(-1).sessionIds, ['session-live'])
+  assert.deepEqual(bridge.postedOf('synapse:live-reply')[0].text, '正在分析')
+
+  bridge.setSession(sessionRow('session-new', { displayTitle: '新会话', cwd: '/work' }))
+  bridge.listChanged()
+
+  assert.deepEqual(bridge.postedOf('synapse:workspaces').at(-1).workspaces.at(-1).sessionIds, ['session-live', 'session-new'])
+  assert.equal(bridge.postedOf('synapse:current-session').at(-1).session.id, 'session-live')
 })
 
 test('rebuilds the live record when a same-id generation is replaced', async () => {
