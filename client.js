@@ -412,10 +412,37 @@ window.__ModuleLoader__.load({
       // view without depending on another surface retaining it.
       const ownReferences = new Map()
 
+      // DSH 0.4 replaced the legacy partial with ChatSnapshot.nodes: the
+      // in-flight reply is the latest running 'assistant-step' node's blocks.
+      // Older Clients still publish legacy.partial, so fall back to it when no
+      // running assistant node is present. Reading an unknown snapshot shape
+      // must never throw: publishLiveSessions() runs inside syncCurrentSession()
+      // ahead of the workspaces/current-session messages, and an exception here
+      // would stop the map from ever hearing about a new session again.
+      const liveReplyBlocks = snapshot => {
+        let latest = null
+        for (const node of snapshot?.nodes?.values?.() ?? []) {
+          if (node?.kind !== 'assistant-step' || node.data?.status !== 'running') continue
+          const data = node.data
+          if (latest === null
+            || (data.turn ?? 0) > (latest.turn ?? 0)
+            || ((data.turn ?? 0) === (latest.turn ?? 0) && (data.step ?? 0) > (latest.step ?? 0))) latest = data
+        }
+        if (latest !== null) return latest.blocks ?? []
+        return snapshot?.legacy?.partial?.blocks ?? []
+      }
       const publishLiveSession = id => {
         if (overlay.hidden) return
-        const text = liveSessions.get(id)?.chat?.getSnapshot()?.legacy.partial?.blocks
-          .filter(block => block.kind === 'text').map(block => block.text).join('\n') ?? ''
+        let blocks
+        try {
+          blocks = liveReplyBlocks(liveSessions.get(id)?.chat?.getSnapshot())
+        } catch (error) {
+          console.warn('Synapse: could not read the live Chat snapshot:', error)
+          blocks = []
+        }
+        const text = blocks
+          .filter(block => block?.kind === 'text' && typeof block.text === 'string')
+          .map(block => block.text).join('\n')
         const running = ctx.sessions.list.getSnapshot().byId[id]?.running === true
         send('synapse:live-reply', { sessionId: id, running, text })
       }
