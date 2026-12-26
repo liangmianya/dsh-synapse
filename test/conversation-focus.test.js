@@ -52,7 +52,7 @@ function harness(threads = [thread('other'), thread('root'), thread('child', 'ro
       branchAnchors: new Map(), cardPositions: new Map(), collapsedCardIds: new Set(),
       liveReplies: new Map(), archivedSessionIds: new Set(), mapCardSessionSwitches: new Set(),
       historyBySession: new Map(), detailScrollByThread: new Map(), detailPageByThread: new Map(),
-      inspectorScrollByCard: new Map(), expandedMessageIds: new Set(), mountedCardIds: new Set(),
+      inspectorScrollByCard: new Map(), cardScrollByCard: new Map(), expandedMessageIds: new Set(), mountedCardIds: new Set(),
     },
     document: { hidden: false, querySelector: selector => selector === '.canvas-viewport' ? viewport : null },
     window: {

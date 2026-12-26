@@ -118,7 +118,7 @@ const state = {
   expandedMessageIds: new Set(),
   canvasCards: undefined, canvasCardsById: undefined, canvasGraph: undefined, mountedCardIds: new Set(), canvasNeedsCenter: false,
   detailScrollByThread: new Map(), detailThreadId: null, detailTargetCardId: null, detailPageByThread: new Map(),
-  inspectorCardId: null, inspectorOpening: false, inspectorScrollByCard: new Map(),
+  inspectorCardId: null, inspectorOpening: false, inspectorScrollByCard: new Map(), cardScrollByCard: new Map(),
 }
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]))
@@ -204,7 +204,9 @@ function pruneWorkspaceCaches() {
     for (const map of [state.detailScrollByThread, state.detailPageByThread]) {
       for (const key of map.keys()) if (switched || !ids.has(key)) map.delete(key)
     }
-    for (const key of state.inspectorScrollByCard.keys()) if (switched || !belongs(key)) state.inspectorScrollByCard.delete(key)
+    for (const map of [state.inspectorScrollByCard, state.cardScrollByCard]) {
+      for (const key of map.keys()) if (switched || !belongs(key)) map.delete(key)
+    }
     state.canvasCards = undefined
     state.canvasCardsById = undefined
     state.canvasGraph = undefined
@@ -235,8 +237,38 @@ function releaseRenderedBodies() {
   // An iframe hidden by the host still retains its DOM. Drop the content,
   // keeping the viewport shell so camera measurements work on reopening.
   document.querySelector('.canvas-viewport')?.replaceChildren()
-  document.querySelector('.detail-scroll')?.replaceChildren()
+  const detail = document.querySelector('.detail-scroll')
+  if (detail instanceof HTMLElement) {
+    detail.replaceChildren()
+    restoredScroll.set(detail, 0)
+  }
   document.querySelector('.card-inspector')?.remove()
+}
+
+// Bodies are dropped while the map is hidden and come back as short previews,
+// so a restored position can be clamped until they load. Remember where the
+// waiting scroller landed: while it still rests there, the user has not moved
+// it and the saved position stays the one to return to.
+const restoredScroll = new WeakMap()
+
+/** Save the scroller's position unless it is hidden or waiting; return the saved one. */
+function rememberScroll(scroller, positions, key) {
+  if (scroller.clientHeight > 0 && scroller.scrollTop !== restoredScroll.get(scroller)) {
+    restoredScroll.delete(scroller)
+    positions.set(key, scroller.scrollTop)
+  }
+  return positions.get(key) ?? 0
+}
+
+/**
+ * Only a new or emptied scroller waits for its bodies. One that kept its content
+ * and got shorter, such as by folding a record, stays where it lands.
+ */
+function restoreScroll(scroller, previous, top) {
+  const waiting = scroller !== previous || restoredScroll.has(scroller)
+  scroller.scrollTop = top
+  if (waiting && scroller.scrollTop < top - 1) restoredScroll.set(scroller, scroller.scrollTop)
+  else restoredScroll.delete(scroller)
 }
 
 function rememberBranchAnchor(sessionId, cardId) {
@@ -2144,15 +2176,19 @@ function mountRegionBatch(generation) {
     const html = conversationCard(card, state.canvasGraph, regionView.overview)
     let element = regionElements.get(id)
     if (element?.isConnected) {
-      const scroll = element.querySelector('.thread-answer')?.scrollTop ?? 0
+      const previous = element.querySelector('.thread-answer')
+      const scroll = previous ? rememberScroll(previous, state.cardScrollByCard, id) : 0
       element = patchElementHtml(element, html)
       const answer = element.querySelector('.thread-answer')
-      if (answer) answer.scrollTop = scroll
+      if (answer) restoreScroll(answer, previous, scroll)
     } else {
       const template = document.createElement('template')
       template.innerHTML = html
       element = template.content.firstElementChild
       layer.appendChild(element)
+      const scroll = state.cardScrollByCard.get(id) ?? 0
+      const answer = element.querySelector('.thread-answer')
+      if (answer && scroll > 0) restoreScroll(answer, null, scroll)
     }
     element.dataset.regionStamp = `${canvasGraphCache.revision}:${regionView.overview}:${card.id === state.selectedCardId}`
     regionElements.set(id, element)
@@ -2471,13 +2507,13 @@ function render() {
   // Remember the departing thread's scroll position per thread id, so
   // switching sessions restores each conversation's own place instead of
   // smearing one session's position onto another.
+  const detail = document.querySelector('.detail-scroll')
+  const inspector = document.querySelector('.card-inspector-scroll')
   if (state.mode === 'thread' && state.detailThreadId !== null) {
-    const detail = document.querySelector('.detail-scroll')
-    if (detail instanceof HTMLElement) state.detailScrollByThread.set(state.detailThreadId, detail.scrollTop)
+    if (detail instanceof HTMLElement) rememberScroll(detail, state.detailScrollByThread, state.detailThreadId)
   }
   if (state.mode === 'canvas' && state.inspectorCardId !== null) {
-    const inspector = document.querySelector('.card-inspector-scroll')
-    if (inspector instanceof HTMLElement) state.inspectorScrollByCard.set(state.inspectorCardId, inspector.scrollTop)
+    if (inspector instanceof HTMLElement) rememberScroll(inspector, state.inspectorScrollByCard, state.inspectorCardId)
   }
   state.detailThreadId = state.mode === 'thread' ? state.activeId : null
   const detailScrollTop = state.detailThreadId === null ? null : state.detailScrollByThread.get(state.detailThreadId) ?? null
@@ -2534,14 +2570,12 @@ function render() {
     const answer = app.querySelector(`.thread-card[data-card-id="${CSS.escape(cardId)}"] .thread-answer`)
     if (answer instanceof HTMLElement) answer.scrollTop = scrollTop
   }
-  if (detailScrollTop !== null) window.requestAnimationFrame(() => {
-    const nextDetail = document.querySelector('.detail-scroll')
-    if (nextDetail instanceof HTMLElement) nextDetail.scrollTop = detailScrollTop
-  })
-  if (inspectorScrollTop !== null) window.requestAnimationFrame(() => {
-    const inspector = document.querySelector('.card-inspector-scroll')
-    if (inspector instanceof HTMLElement) inspector.scrollTop = inspectorScrollTop
-  })
+  // Restore now, not in a frame: a second render before that frame would save
+  // the top of the fresh content as the reading position.
+  const nextDetail = detailScrollTop === null ? null : document.querySelector('.detail-scroll')
+  if (nextDetail instanceof HTMLElement) restoreScroll(nextDetail, detail, detailScrollTop)
+  const nextInspector = inspectorScrollTop === null ? null : document.querySelector('.card-inspector-scroll')
+  if (nextInspector instanceof HTMLElement) restoreScroll(nextInspector, inspector, inspectorScrollTop)
   if (state.inspectorOpening) window.requestAnimationFrame(() => {
     document.querySelector('.card-inspector')?.classList.remove('is-opening')
     state.inspectorOpening = false
@@ -2556,7 +2590,11 @@ function render() {
     const seq = match === null ? null : match[1]
     if (seq !== null) window.requestAnimationFrame(() => {
       const target = app.querySelector(`[data-message-seq="${CSS.escape(seq)}"]`)
-      if (target instanceof HTMLElement) target.scrollIntoView({ block: 'start' })
+      if (!(target instanceof HTMLElement)) return
+      target.scrollIntoView({ block: 'start' })
+      // The jump replaces a saved position that is still waiting for bodies.
+      const scroller = target.closest('.detail-scroll')
+      if (scroller !== null) restoredScroll.delete(scroller)
     })
   }
   // Card faces and the detail view only hold previews: pull the real bodies for
@@ -2643,10 +2681,11 @@ function refreshCardInspector() {
   }
   const card = canvasGraphCache?.allById.get(state.inspectorCardId)
   if (!card) return
-  const scroll = inspector.querySelector('.card-inspector-scroll')?.scrollTop ?? 0
+  const previous = inspector.querySelector('.card-inspector-scroll')
+  const scroll = previous ? rememberScroll(previous, state.inspectorScrollByCard, card.id) : 0
   const next = patchElementHtml(inspector, renderCardInspector(card))
   const body = next.querySelector('.card-inspector-scroll')
-  if (body) body.scrollTop = scroll
+  if (body) restoreScroll(body, previous, scroll)
 }
 
 function renderPreservingDetailScroll() {
@@ -3319,6 +3358,19 @@ app.addEventListener('pointerdown', event => {
 })
 app.addEventListener('pointerup', queueSelectionFollowup)
 app.addEventListener('scroll', hideSelectionFollowup, true)
+// The host hides the iframe before it reports the map closed, and a hidden
+// scroller reads 0, so positions have to be saved while the user scrolls.
+app.addEventListener('scroll', event => {
+  const scroller = event.target
+  if (!(scroller instanceof HTMLElement)) return
+  if (scroller.matches('.detail-scroll')) {
+    if (state.detailThreadId !== null) rememberScroll(scroller, state.detailScrollByThread, state.detailThreadId)
+  } else if (scroller.matches('.card-inspector-scroll')) {
+    rememberScroll(scroller, state.inspectorScrollByCard, scroller.closest('.card-inspector').dataset.inspectorCard)
+  } else if (scroller.matches('.thread-answer')) {
+    rememberScroll(scroller, state.cardScrollByCard, scroller.closest('.thread-card').dataset.cardId)
+  }
+}, true)
 document.addEventListener('selectionchange', queueSelectionFollowup)
 function isEditableTarget(target) {
   return target instanceof Element && (target.closest('input, textarea, select') !== null || target.closest('[contenteditable]:not([contenteditable="false"])') !== null)
@@ -3572,6 +3624,8 @@ app.addEventListener('click', async event => {
       openBranch(thread, requestedSeq ?? fallbackSeq, button.dataset.card)
     }
     if (button.dataset.action === 'cancel-draft') { state.draft = null; state.quickPhraseEditorOpen = false; render() }
+    // Folding or opening a record means the user reads on from here.
+    if (button.dataset.action === 'toggle-message') restoredScroll.delete(button.closest('.detail-scroll, .card-inspector-scroll'))
     if (button.dataset.action === 'toggle-message' && button.dataset.message !== undefined) { state.expandedMessageIds.has(button.dataset.message) ? state.expandedMessageIds.delete(button.dataset.message) : state.expandedMessageIds.add(button.dataset.message); renderPreservingDetailScroll() }
     if (button.dataset.action === 'open-dsh' && thread !== undefined && thread.dshSessionId !== null) {
       // Omit `seq` when `data-seq` is blank so DSH does not jump to event 0.
