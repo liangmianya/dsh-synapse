@@ -27,7 +27,7 @@ function harness(count = 95) {
       bodyFailures: new Set(),
       detailPageByThread: new Map(), detailTargetCardId: null, detailThreadId: 'a', detailScrollByThread: new Map([['a', 500]]),
       mountedCardIds: new Set(), canvasCardsById: new Map(), inspectorCardId: null, pendingReplies: new Map(),
-      expandedMessageIds: new Set(), inspectorScrollByCard: new Map(), historyBySession: new Map(), liveReplies: new Map(),
+      expandedMessageIds: new Set(), inspectorScrollByCard: new Map(), cardScrollByCard: new Map(), historyBySession: new Map(), liveReplies: new Map(),
     },
     messagesFor: value => value.messages,
     currentThread() { return context.state.workspace.threads.find(value => value.id === context.state.activeId) },
