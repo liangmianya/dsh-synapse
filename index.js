@@ -1,5 +1,5 @@
 import { copyFile, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { hash, randomUUID } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
 import { dirname, join } from 'node:path'
 import packageMetadata from './package.json' with { type: 'json' }
@@ -70,7 +70,7 @@ export class WorkspaceStore {
   async get(workspaceId) {
     await this.ready
     const workspace = this.workspace(workspaceId)
-    return structuredClone(workspace)
+    return structuredClone({ ...workspace, threads: mapThreads(workspace) })
   }
 
   /** DSH groups by session membership, independently of Synapse's cwd groups. */
@@ -80,9 +80,7 @@ export class WorkspaceStore {
     const requested = new Set(sessionIds)
     const threads = []
     for (const workspace of this.state.workspaces) {
-      for (const thread of workspace.threads) {
-        if (requested.has(thread.dshSessionId)) threads.push(thread)
-      }
+      for (const thread of mapThreads(workspace, requested)) threads.push(thread)
     }
     // Sessions without a projection simply contribute no matches.
     // Clone only matches, so unrelated workspaces never enter the response.
@@ -272,6 +270,16 @@ export class WorkspaceStore {
       // rebuilding this canvas from history needs the full sequence and the
       // reader is the only complete-log access a plugin still has.
       const events = session.snapshotEvents()
+      // Native forks retain the inherited events, but no longer name a parent.
+      if (thread.parentId === null && !thread.sourceParentSessionId && !session.header?.parentSession
+        && thread.sourceSeedLength > 0 && !thread.seedQuestion) {
+        const anchor = inheritedQuestion(events, thread.sourceSeedLength)
+        if (anchor) {
+          thread.seedQuestion = anchor
+          workspace.updatedAt = thread.updatedAt = new Date().toISOString()
+          changed = true
+        }
+      }
       if (thread.projectionVersion !== PROJECTION_VERSION) {
         const repair = this.projectionRepair(workspace, thread, replayFrom)
         for (const event of events) repair.visit(event)
@@ -625,6 +633,7 @@ export class WorkspaceStore {
       const seedLength = session.inheritedEventCount
       if (Number.isSafeInteger(seedLength) && seedLength >= 0 && thread.sourceSeedLength !== seedLength) {
         thread.sourceSeedLength = seedLength
+        delete thread.seedQuestion
         changed = true
       }
       if (changed) {
@@ -788,6 +797,53 @@ export class WorkspaceStore {
 
 class InputError extends Error {}
 class NotFoundError extends Error {}
+
+// Match complete questions only. An excerpt shared by two long prompts is not
+// evidence of lineage. Store no inherited message body in the child's index.
+function inheritedQuestion(events, cut) {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]
+    if (event.type !== 'user/message' || event.seq >= cut) continue
+    const question = projectableEvent(event)
+    if (!question) continue
+    if (question.truncated || !Number.isSafeInteger(event.seq) || event.time == null || !Number.isFinite(new Date(event.time).getTime())) return
+    return { seq: event.seq, at: eventTimestamp(event.time), digest: hash('sha256', question.text) }
+  }
+}
+
+// Infer a display edge only. The persisted graph controls manual branches and
+// recursive removal. Check all siblings even for a filtered map query.
+function mapThreads(workspace, requested) {
+  const all = workspace.threads
+  const rows = requested ? all.filter(thread => requested.has(thread.dshSessionId)) : all
+  const forks = rows.filter(t => t.seedQuestion && !t.parentId && !t.sourceParentSessionId)
+  if (!forks.length) return rows
+  const times = new Set(forks.map(t => t.seedQuestion.at))
+  const owners = new Map()
+  for (const thread of all) {
+    if (!thread.dshSessionId) continue
+    for (const m of thread.messages) {
+      if (m.kind !== 'user' || !times.has(m.at) || m.truncated || typeof m.text !== 'string'
+        || !Number.isSafeInteger(m.sourceSeq) || m.sourceSeq < thread.sourceSeedLength) continue
+      const key = `${m.sourceSeq}:${m.at}:${hash('sha256', m.text)}`
+      owners.set(key, owners.has(key) ? null : thread)
+    }
+  }
+  const byId = new Map(all.map(thread => [thread.id, thread]))
+  for (const child of forks) {
+    const { seq, at, digest } = child.seedQuestion
+    const parent = owners.get(`${seq}:${at}:${digest}`)
+    if (!parent || parent.messages.some(m => m.kind === 'user' && m.sourceSeq > seq && m.sourceSeq < child.sourceSeedLength)) continue
+    const seen = new Set([child.id])
+    let node = byId.get(parent.id)
+    while (node && !seen.has(node.id)) {
+      seen.add(node.id)
+      node = byId.get(node.parentId)
+    }
+    if (!node) byId.set(child.id, { ...child, parentId: parent.id })
+  }
+  return rows.map(thread => byId.get(thread.id))
+}
 
 function normalizeState(value) {
   let migrated = false

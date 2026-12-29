@@ -67,6 +67,62 @@ function oldThread(raw = events(), sessionId = 'session-old') {
   }
 }
 
+test('links a native fork to the inherited turn on the map only, even when the parent arrives later', async t => {
+  const { store, dataFile } = await fixture(t)
+  const header = { cwd: 'C:\\native' }
+  const prefix = [user(0, 'first'), user(4, 'second'), user(5, 'injected', 'runtime-context'), assistant(6, 1, [textBlock('ok')])]
+  const child = { id: 'child', header: { ...header, isSeeded: true }, inheritedEventCount: 7,
+    snapshotEvents: () => [...prefix, user(7, 'follow-up')] }
+  await store.projectSession(child, 7)
+  const parent = await store.projectSession({ id: 'parent', header, snapshotEvents: () => [...prefix, user(9, 'later')] })
+  await store.flush()
+  const reopened = new WorkspaceStore(dataFile)
+  const threads = await reopened.threadsForSessions(['parent', 'child'])
+  const branch = threads.find(item => item.dshSessionId === 'child')
+  assert.equal(branch.parentId, parent.id)
+  assert.deepEqual(branch.messages.map(message => message.text), ['follow-up'])
+  const cards = canvas().cards(threads)
+  assert.equal(cards.find(card => card.question === 'follow-up').parentId, cards.find(card => card.question === 'second').id)
+  // An inferred link must never turn removing a map node into recursive deletion.
+  assert.deepEqual(await store.removeThread(parent.id), { removed: 1 })
+  assert.equal((await store.threadsForSessions(['child']))[0].parentId, null)
+})
+
+test('never guesses from the cut alone, across workspaces or when two parents match', async t => {
+  const { store } = await fixture(t)
+  const project = (id, text, cwd = 'A') => store.projectSession({ id, header: { cwd }, snapshotEvents: () => [user(0, text)] })
+  await project('different', 'other')
+  await project('elsewhere', 'same', 'B')
+  const child = { id: 'child', header: { cwd: 'A', isSeeded: true }, inheritedEventCount: 1,
+    snapshotEvents: () => [user(0, 'same'), user(1, 'follow-up')] }
+  await store.projectSession(child, 1)
+  const current = async () => (await store.threadsForSessions(['child']))[0].parentId
+  assert.equal(await current(), null)
+  const first = await project('first', 'same')
+  assert.equal(await current(), first.id)
+  await project('second', 'same')
+  assert.equal(await current(), null)
+  await store.branch(first.id, { dshSessionId: 'child' })
+  assert.equal(await current(), first.id)
+})
+
+test('skips truncated questions, same-cut siblings and cycles through explicit parents', async t => {
+  const { store } = await fixture(t)
+  const project = (id, cwd, question, cut = 0, parentSession) => store.projectSession({
+    id, header: { cwd, parentSession }, inheritedEventCount: cut,
+    snapshotEvents: () => [user(0, question), user(1, 'follow-up')],
+  }, cut)
+  const prefix = 'x'.repeat(300)
+  await project('long', 'A', prefix + '1')
+  await project('truncated', 'A', prefix + '2', 1)
+  await project('sibling1', 'B', 'same', 1)
+  await project('sibling2', 'B', 'same', 1)
+  await project('explicit', 'C', 'same', 0, 'fork')
+  await project('fork', 'C', 'same', 1)
+  const rows = await store.threadsForSessions(['truncated', 'sibling1', 'sibling2', 'fork'])
+  assert.deepEqual(rows.map(row => row.parentId), [null, null, null, null])
+})
+
 function canvas() {
   const state = { branchAnchors: new Map(), cardPositions: new Map(), liveReplies: new Map(),
     historyBySession: new Map(), pendingReplies: new Map(), collapsedCardIds: new Set() }
