@@ -2838,8 +2838,16 @@ function setCanvasTool(tool) {
   syncCanvasInteraction()
 }
 
-// One owner per pointer gesture; capture only after the threshold so a title
-// click retains its original target. No per-card listeners or polling renders.
+// Keep the same world point under the midpoint as the fingers move apart or together.
+function pinchSample(a, b, bounds) {
+  return {
+    localX: (a.clientX + b.clientX) / 2 - bounds.left,
+    localY: (a.clientY + b.clientY) / 2 - bounds.top,
+    distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+  }
+}
+
+// Capture only after the threshold or a second touch so a tap retains its target.
 function beginCanvasGesture(event, viewport, card = null) {
   if (activeCanvasGesture !== null) return
   cancelCanvasZoom()
@@ -2849,7 +2857,11 @@ function beginCanvasGesture(event, viewport, card = null) {
   const original = card === null ? { ...state.canvasCamera }
     : { x: Number.parseFloat(card.style.left), y: Number.parseFloat(card.style.top) }
   if (!Number.isFinite(original.x) || !Number.isFinite(original.y)) return
-  const origin = { x: event.clientX, y: event.clientY, zoom: state.zoom }
+  const originalZoom = state.zoom
+  let first = event
+  let second = null
+  let pinch = null
+  let origin = { point: first, position: original }
   let position = original
   let moved = false
   let frame = 0
@@ -2858,7 +2870,11 @@ function beginCanvasGesture(event, viewport, card = null) {
   state.canvasGesture = card === null
   const apply = () => {
     frame = 0
-    if (card === null) {
+    if (pinch !== null) {
+      const sample = pinchSample(first, second, pinch.bounds)
+      applyCanvasZoom(pinch.zoom * sample.distance / pinch.distance, pinch.anchor, sample)
+      position = state.canvasCamera
+    } else if (card === null) {
       state.canvasCamera = position
       applyCanvasTransform()
       syncCanvasViewport()
@@ -2869,21 +2885,44 @@ function beginCanvasGesture(event, viewport, card = null) {
       refreshCardConnectors(cardId)
     }
   }
+  const capture = () => {
+    moved = true
+    suppressCanvasClick = true
+    if (first.type !== 'pointerup') owner.setPointerCapture(first.pointerId)
+    viewport.classList.add(card === null ? 'is-panning' : 'is-card-dragging')
+  }
+  const flush = () => {
+    if (frame === 0) return
+    window.cancelAnimationFrame(frame)
+    apply()
+  }
+  const addTouch = next => {
+    if (card !== null || event.pointerType !== 'touch' || second !== null) return
+    next.preventDefault()
+    flush()
+    if (!moved) capture()
+    second = next
+    owner.setPointerCapture(second.pointerId)
+    const bounds = viewport.getBoundingClientRect()
+    const { localX, localY, distance } = pinchSample(first, second, bounds)
+    pinch = { bounds, zoom: state.zoom, distance: Math.max(1, distance), anchor: canvasZoomAnchor(localX, localY) }
+  }
+  const owns = id => id === first.pointerId || id === second?.pointerId
   const move = next => {
-    if (next.pointerId !== event.pointerId) return
-    const dx = next.clientX - origin.x
-    const dy = next.clientY - origin.y
-    if (!moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return
-    if (!moved) {
-      moved = true
-      suppressCanvasClick = true
-      if (next.type !== 'pointerup') owner.setPointerCapture(event.pointerId)
-      viewport.classList.add(card === null ? 'is-panning' : 'is-card-dragging')
+    if (!owns(next.pointerId)) return
+    if (next.pointerId === first.pointerId) first = next
+    else second = next
+    if (second === null) {
+      const dx = next.clientX - origin.point.clientX
+      const dy = next.clientY - origin.point.clientY
+      if (!moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return
+      if (!moved) capture()
+      const scale = card === null ? 1 : originalZoom
+      position = { x: origin.position.x + dx / scale, y: origin.position.y + dy / scale }
     }
-    const scale = card === null ? 1 : origin.zoom
-    position = { x: original.x + dx / scale, y: original.y + dy / scale }
     if (frame === 0) frame = window.requestAnimationFrame(apply)
   }
+  const release = id => { if (owner.hasPointerCapture(id)) owner.releasePointerCapture(id) }
   const stop = (cancelled = false) => {
     if (stopped) return
     stopped = true
@@ -2894,7 +2933,14 @@ function beginCanvasGesture(event, viewport, card = null) {
     owner.removeEventListener('lostpointercapture', lost)
     if (frame !== 0) window.cancelAnimationFrame(frame)
     if (moved) {
-      if (cancelled) position = original
+      if (cancelled) {
+        pinch = null
+        position = original
+        if (state.zoom !== originalZoom) {
+          state.zoom = originalZoom
+          syncCanvasZoomLabel()
+        }
+      }
       apply()
       if (card !== null) {
         if (!cancelled) {
@@ -2906,7 +2952,8 @@ function beginCanvasGesture(event, viewport, card = null) {
         if (regionView) regionView.planKey = null
       }
     }
-    if (owner.hasPointerCapture(event.pointerId)) owner.releasePointerCapture(event.pointerId)
+    release(first.pointerId)
+    if (second !== null) release(second.pointerId)
     viewport.classList.remove('is-panning', 'is-card-dragging')
     activeCanvasGesture = null
     state.dragging = false
@@ -2915,17 +2962,25 @@ function beginCanvasGesture(event, viewport, card = null) {
     syncCanvasViewport({ immediate: true })
   }
   const up = next => {
-    if (next.pointerId !== event.pointerId) return
+    if (!owns(next.pointerId)) return
     move(next) // Include the final sample, even if no rAF ran before release.
-    stop()
+    if (second === null) return stop()
+    flush()
+    // Rebase the pan on the remaining finger, whichever one lifted first.
+    if (next.pointerId === first.pointerId) first = second
+    second = null
+    pinch = null
+    origin = { point: first, position }
+    release(next.pointerId)
   }
   // Browser-initiated cancellation (macOS/Electron drops pointer capture on a
   // fast release) is not a user cancel. Commit the last position instead of
   // restoring the pre-drag one; Esc, blur and hidden-window still call
   // stop(true) through resetCanvasInteraction().
-  const cancel = next => { if (next.pointerId === event.pointerId) stop() }
-  const lost = next => { if (next.pointerId === event.pointerId) stop() }
-  activeCanvasGesture = { stop }
+  const cancel = next => { if (owns(next.pointerId)) stop() }
+  // Implicit touch capture can transfer from a child to the viewport.
+  const lost = next => { if (next.target === owner) cancel(next) }
+  activeCanvasGesture = { stop, addTouch }
   document.addEventListener('pointermove', move)
   document.addEventListener('pointerup', up)
   document.addEventListener('pointercancel', cancel)
@@ -2945,22 +3000,27 @@ function syncCanvasZoomLabel() {
   button.setAttribute('aria-label', `缩放 ${value}，打开缩放与适配菜单`)
 }
 
+function canvasZoomAnchor(localX, localY) {
+  return { localX, localY,
+    worldX: (localX - state.canvasCamera.x) / state.zoom,
+    worldY: (localY - state.canvasCamera.y) / state.zoom }
+}
+
 function zoomCanvas(viewport, nextZoom, clientX, clientY, anchor = null) {
+  if (nextZoom === state.zoom) return
+  if (anchor === null) {
+    const bounds = viewport.getBoundingClientRect()
+    anchor = canvasZoomAnchor(clientX - bounds.left, clientY - bounds.top)
+  }
+  applyCanvasZoom(nextZoom, anchor)
+}
+
+function applyCanvasZoom(nextZoom, anchor, { localX, localY } = anchor) {
   // 20% keeps a whole map readable as an overview; 400% is the detail ceiling.
   // Keep full precision internally; only the displayed percentage is rounded.
   const zoom = Math.min(4, Math.max(.2, nextZoom))
-  if (zoom === state.zoom) return
-  if (anchor === null) {
-    const bounds = viewport.getBoundingClientRect()
-    const localX = clientX - bounds.left
-    const localY = clientY - bounds.top
-    anchor = { localX, localY,
-      worldX: (localX - state.canvasCamera.x) / state.zoom,
-      worldY: (localY - state.canvasCamera.y) / state.zoom }
-  }
-  const { localX, localY, worldX, worldY } = anchor
   state.zoom = zoom
-  state.canvasCamera = { x: localX - worldX * zoom, y: localY - worldY * zoom }
+  state.canvasCamera = { x: localX - anchor.worldX * zoom, y: localY - anchor.worldY * zoom }
   // CSS promotes the canvas only during panning. Zoom does not retain a
   // will-change raster or toggle compositing on every wheel event.
   applyCanvasTransform()
@@ -3042,11 +3102,7 @@ function queueWheelZoom(viewport, event) {
   const targetZoom = Math.min(4, Math.max(.2, base * Math.exp(-delta * WHEEL_ZOOM_RATE * ZOOM_SPEED_FACTORS[preferences.zoomSpeed])))
   if (targetZoom === state.zoom) { cancelCanvasZoom(); return }
   const bounds = viewport.getBoundingClientRect()
-  const localX = event.clientX - bounds.left
-  const localY = event.clientY - bounds.top
-  const anchor = { localX, localY,
-    worldX: (localX - state.canvasCamera.x) / state.zoom,
-    worldY: (localY - state.canvasCamera.y) / state.zoom }
+  const anchor = canvasZoomAnchor(event.clientX - bounds.left, event.clientY - bounds.top)
   deferCanvasRefresh(120)
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
     cancelCanvasZoom()
@@ -3259,13 +3315,25 @@ function queueSelectionFollowup() {
 app.addEventListener('pointerdown', event => {
   const viewport = canvasViewport(event.target)
   if (!(viewport instanceof HTMLElement) || !(event.target instanceof Element) || state.mode !== 'canvas'
-    || event.isPrimary === false || ![0, 1].includes(event.button) || activeCanvasGesture !== null) return
+    || ![0, 1].includes(event.button)) return
   const target = event.target
   if (isEditableTarget(target) || target.closest('form')) return
   const card = target.closest('.thread-card')
   const dragArea = target.closest('[data-drag-card], [data-card-drag-title]')
   const control = target.closest('button, a, select, [role="button"]')
+  const touch = event.pointerType === 'touch'
+  if (touch && control !== null && dragArea === null) return
+  if (activeCanvasGesture !== null) {
+    if (touch) activeCanvasGesture.addTouch(event)
+    return
+  }
+  if (event.isPrimary === false) return
+  if (touch && canvasTool !== 'pan') {
+    const answer = target.closest('.thread-answer')
+    if (answer !== null && answer.scrollHeight > answer.clientHeight) return
+  }
   const pan = event.button === 1 || (event.button === 0 && (spacePan || canvasTool === 'pan'))
+    || (touch && dragArea === null)
     || (event.button === 0 && card === null && control === null)
   if (pan || dragArea !== null) {
     event.preventDefault()

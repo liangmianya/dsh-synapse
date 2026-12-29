@@ -91,7 +91,7 @@ function harness() {
     openShortcutHelp: () => actions.push(['help']),
   })
   vm.runInContext([
-    snippet('const DRAG_THRESHOLD =', 'function zoomCanvas('),
+    snippet('const DRAG_THRESHOLD =', 'function zoomCanvasAtCenter('),
     snippet("app.addEventListener('pointerdown', event => {\n  const viewport = canvasViewport", "app.addEventListener('wheel', event =>"),
     snippet('function isEditableTarget(', "app.addEventListener('dblclick', event =>"),
   ].join('\n'), context)
@@ -128,6 +128,67 @@ test('only primary left title drags move cards, and subthreshold clicks never sa
   assert.deepEqual(h.saves, [{ id: 'a', position: { x: 130, y: 220 }, aliases: ['alias'] }])
   assert.equal(h.card.hasPointerCapture(1), false)
   assert.equal(h.state.dragging, false)
+})
+
+test('touch pans the map from a card but preserves native answer scrolling and controls', async () => {
+  const css = await readFile(new URL('../styles.css', import.meta.url), 'utf8')
+  assert.match(css, /\.canvas-viewport\s*\{[^}]*touch-action:\s*none/)
+  const h = harness()
+  h.card.matches.set('.canvas-viewport', h.viewport)
+  h.card.matches.set('.thread-card', h.card)
+  const touch = { pointerType: 'touch', target: h.card }
+  h.down(touch)
+  h.move({ clientX: 70, clientY: 40 })
+  h.step()
+  h.viewport.dispatch('lostpointercapture', { pointerId: 1, target: h.card })
+  h.up({ clientX: 90, clientY: 50 })
+  assert.deepEqual(plain(h.state.canvasCamera), { x: 60, y: 70 })
+  assert.deepEqual(h.saves, [])
+  h.card.matches.set('.thread-answer', { scrollHeight: 500, clientHeight: 100 })
+  assert.equal(h.down(touch).defaultPrevented, false)
+  h.card.matches.delete('.thread-answer')
+  h.card.matches.set('button, a, select, [role="button"]', h.card)
+  assert.equal(h.down(touch).defaultPrevented, false)
+  assert.equal(h.state.canvasGesture, false)
+})
+
+test('pinching tracks the moving midpoint and hands panning back to either finger', () => {
+  for (const lifted of [1, 2]) {
+    const h = harness()
+    h.viewport.getBoundingClientRect = () => ({ left: 20, top: 40 })
+    const touch = { pointerType: 'touch', target: h.viewport, clientY: 140 }
+    h.down({ ...touch, clientX: 70 })
+    h.down({ ...touch, clientX: 170, pointerId: 2, isPrimary: false })
+    h.move({ ...touch, clientX: 270, pointerId: 2 })
+    h.step()
+    // The world point (240, 140) under the original midpoint stays under the new one.
+    assert.equal(h.state.zoom, 1)
+    assert.deepEqual(plain(h.state.canvasCamera), { x: -90, y: -40 })
+    h.up({ ...touch, clientX: lifted === 1 ? 70 : 270, pointerId: lifted })
+    h.up({ ...touch, clientX: lifted === 1 ? 290 : 90, pointerId: 3 - lifted })
+    assert.deepEqual(plain(h.state.canvasCamera), { x: -70, y: -40 })
+    assert.equal(h.viewport.captured.size, 0)
+    assert.equal(h.frames.size, 0)
+    assert.equal(h.state.canvasGesture, false)
+  }
+})
+
+test('Escape restores a pinch and pointer cancellation releases both contacts', () => {
+  const h = harness()
+  for (const escape of [true, false]) {
+    const touch = { pointerType: 'touch', target: h.viewport }
+    h.down(touch)
+    h.down({ ...touch, pointerId: 2, isPrimary: false, clientX: 20 })
+    h.move({ pointerId: 2, clientX: 210 })
+    h.step()
+    assert.equal(h.state.zoom, 4)
+    if (escape) h.key('Escape')
+    else h.document.dispatch('pointercancel', { pointerId: 2 })
+    assert.equal(h.state.zoom, escape ? .5 : 4)
+    if (escape) assert.deepEqual(plain(h.state.canvasCamera), { x: -20, y: 30 })
+    assert.equal(h.viewport.captured.size, 0)
+    assert.equal(h.document.listeners.get('pointermove').size, 0)
+  }
 })
 
 test('Escape restores an unfinished card drag and cleans up pending frames', () => {
