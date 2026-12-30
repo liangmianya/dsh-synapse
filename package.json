@@ -47,6 +47,19 @@
         "@deepseek-ai/dsh-client-ui-layout"
       ],
       "immediately": false
-    }
+    },
+    "dataDirsVersion": 2,
+    "dataDirs": [
+      {
+        "id": "synapse-workspaces",
+        "root": "dshHome",
+        "path": "synapse/workspaces.json",
+        "role": "config",
+        "label": {
+          "zh": "Synapse 画布与工作区状态",
+          "en": "Synapse canvas & workspace state"
+        }
+      }
+    ]
   }
 }
